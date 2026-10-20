@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const BASE = 'http://127.0.0.1:8099';
+const BASE = process.env.BASE || 'https://roadassets.vercel.app';
 const CODE = process.env.CODE || 'TEST-CODE';
 
 (async () => {
