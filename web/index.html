@@ -88,6 +88,17 @@
 
 <main>
   <p id="serverWarn" class="server-warn is-hidden" role="alert"></p>
+
+  <!-- تحذير دائم ما دام هناك ما لم يُرفع: لا سبيل لاعتراض حذف التطبيق
+       من شاشة الهاتف، فالوقاية أن يراه المهندس كلما فتح التطبيق -->
+  <div id="pendWarn" class="pend-warn is-hidden" role="alert">
+    <div class="pend-warn-text">
+      <strong id="pendWarnTitle"></strong>
+      <span id="pendWarnBody"></span>
+    </div>
+    <button type="button" id="pendWarnBtn" class="pend-warn-btn"></button>
+  </div>
+
   <p class="whoami" id="whoami"></p>
 
   <form id="assetForm" novalidate>

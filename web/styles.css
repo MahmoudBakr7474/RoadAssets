@@ -314,6 +314,27 @@ body.locked .submitbar { visibility: hidden; }
   color: var(--muted); text-align: start;
 }
 
+/* تحذير السجلات غير المرفوعة — دائم ما دامت موجودة */
+.pend-warn {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 12px; padding: 12px 14px;
+  background: #fffbeb; border: 1.5px solid var(--warn); border-radius: 12px;
+}
+.pend-warn.is-hidden { display: none !important; }
+.pend-warn-text { flex: 1; min-width: 0; font-size: .84rem; line-height: 1.6; color: #854d0e; }
+.pend-warn-text strong { display: block; font-size: .92rem; font-weight: 800; margin-bottom: 2px; }
+.pend-warn-btn {
+  flex: 0 0 auto; font-family: inherit; font-size: .84rem; font-weight: 700;
+  min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px;
+  background: var(--warn); color: #fff; cursor: pointer;
+}
+.pend-warn-btn:active { transform: scale(.97); }
+
+@media (prefers-color-scheme: dark) {
+  .pend-warn { background: #2a2413; }
+  .pend-warn-text { color: #ffe8b3; }
+}
+
 /* تحذير: الخادم المنشور أقدم من التطبيق — البيانات ستُكتب في أعمدة خاطئة */
 .server-warn {
   margin: 0 0 12px; padding: 12px 14px;

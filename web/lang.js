@@ -104,6 +104,10 @@ window.I18N = {
     queueOffline: 'لا يوجد اتصال — ستُرسل تلقائياً عند عودة الشبكة',
     queueTrying: 'جارٍ إرسال السجلات المنتظرة…',
 
+    pendWarnTitle: '{n} سجل لم يُرفع بعد',
+    pendWarnBody: 'محفوظة على هاتفك وستُرفع وحدها عند عودة الشبكة. لا تحذف التطبيق من الشاشة قبل رفعها.',
+    pendWarnBtn: 'عرضها',
+
     pendTitleList: 'سجلات في الانتظار',
     pendIntro: 'هذه السجلات محفوظة على هاتفك ولم تُفقد. تُرسل تلقائياً أول ما تعود الشبكة.',
     pendEmpty: 'لا يوجد شيء في الانتظار — كل السجلات وصلت ✓',
@@ -229,6 +233,10 @@ window.I18N = {
     revoked: 'Your access was suspended. Your records are safe — contact the administrator.',
     queueOffline: 'No connection — they will be sent when the network returns',
     queueTrying: 'Sending pending records…',
+
+    pendWarnTitle: '{n} records not uploaded yet',
+    pendWarnBody: 'They are saved on your phone and upload by themselves when the network returns. Do not delete the app from your home screen before they go up.',
+    pendWarnBtn: 'Show',
 
     pendTitleList: 'Records waiting',
     pendIntro: 'These are saved on your phone and nothing is lost. They upload automatically as soon as the network returns.',

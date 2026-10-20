@@ -293,6 +293,16 @@ const ok = (c, label, extra) => {
   const chip = (await page.textContent('#queueChip')).trim();
   ok(/3/.test(chip), 'العدّاد بيقول 3', chip);
 
+  // التحذير الدائم: حذف التطبيق من الشاشة يمحو السجلات ولا سبيل لاعتراضه
+  ok(await page.isVisible('#pendWarn'), 'تحذير «لم يُرفع» ظاهر');
+  ok((await page.textContent('#pendWarnTitle')).includes('3'), 'وفيه العدد',
+     (await page.textContent('#pendWarnTitle')).trim());
+  ok((await page.textContent('#pendWarnBody')).includes('لا تحذف التطبيق'),
+     'وبيحذّر من حذف التطبيق');
+  await page.click('#pendWarnBtn');
+  ok(await page.isVisible('#pendSheet'), 'وزراره بيفتح اللوح');
+  await page.click('#pendCloseBtn');
+
   await page.click('#queueChip');
   await page.waitForSelector('#pendSheet:not(.is-hidden)', { timeout: 5000 });
   const rows = await page.locator('.pend-item').count();
@@ -312,6 +322,7 @@ const ok = (c, label, extra) => {
     null, { timeout: 25000 });
   ok(sent.length === before + 3, 'التلاتة اترفعوا', (sent.length - before) + ' سجل');
   ok(await page.isHidden('#pendSheet'), 'اللوح اتقفل لوحده بعد ما فضي');
+  ok(await page.isHidden('#pendWarn'), 'والتحذير اختفى بعد الرفع');
 
   const kms = sent.slice(before).map(s => s.record.kmFrom + '→' + s.record.kmTo).join(', ');
   ok(kms === '20→24, 30→30, 41.5→45', 'البيانات وصلت صح', kms);

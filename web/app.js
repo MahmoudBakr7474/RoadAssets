@@ -243,6 +243,15 @@
       var n = (items || []).length;
       $('queueChip').textContent = t('queueChip', { n: n });
       $('queueChip').classList.toggle('is-hidden', n === 0);
+
+      /* حذف التطبيق من شاشة الهاتف يمحو هذه السجلات، ولا يملك أي موقع
+         اعتراض تلك اللحظة — فالتحذير يبقى ظاهراً ما دام هناك ما لم يُرفع. */
+      $('pendWarn').classList.toggle('is-hidden', n === 0);
+      if (n > 0) {
+        $('pendWarnTitle').textContent = t('pendWarnTitle', { n: n });
+        $('pendWarnBody').textContent = t('pendWarnBody');
+        $('pendWarnBtn').textContent = t('pendWarnBtn');
+      }
       // اللوح مفتوح والطابور فضي — يُغلق وحده مهما كان من فرّغه
       if (!$('pendSheet').classList.contains('is-hidden')) {
         if (n === 0) closePendSheet(); else paintPendList(items);
@@ -1342,6 +1351,7 @@
 
     // الضغط على العدّاد يفتح القائمة بدل محاولة صامتة لا يرى المهندس نتيجتها
     $('queueChip').addEventListener('click', openPendSheet);
+    $('pendWarnBtn').addEventListener('click', openPendSheet);
     $('pendCloseBtn').addEventListener('click', closePendSheet);
     $('pendSheet').addEventListener('click', function (e) {
       if (e.target === $('pendSheet')) closePendSheet();
