@@ -243,7 +243,10 @@
       var n = (items || []).length;
       $('queueChip').textContent = t('queueChip', { n: n });
       $('queueChip').classList.toggle('is-hidden', n === 0);
-      if (!$('pendSheet').classList.contains('is-hidden')) paintPendList(items);
+      // اللوح مفتوح والطابور فضي — يُغلق وحده مهما كان من فرّغه
+      if (!$('pendSheet').classList.contains('is-hidden')) {
+        if (n === 0) closePendSheet(); else paintPendList(items);
+      }
       return n;
     }).catch(function () { return 0; });
   }
@@ -1088,13 +1091,20 @@
   /* ------------------------------------------------------------
      تفريغ الطابور
      ------------------------------------------------------------ */
+  /* flushPromise لا flushing فقط: لو ضغط المهندس «ارفع الكل» بينما رفع
+     تلقائي شغّال، لا نرفض ضغطته بل نُرجع له العملية الجارية نفسها فينتظرها.
+     بغير ذلك يرجع الوعد فوراً فيظلّ الزر معطّلاً على «جارٍ الرفع…» واللوح
+     مفتوحاً — وهو ما رآه الفحص فعلاً. */
   var flushing = false;
+  var flushPromise = null;
+
   function flushQueue(silent) {
-    if (flushing || !navigator.onLine || !getAuth()) return Promise.resolve(0);
+    if (flushing) return flushPromise || Promise.resolve(0);
+    if (!navigator.onLine || !getAuth()) return Promise.resolve(0);
     flushing = true;
     var sent = 0, locked = false;
 
-    return queueAll().then(function (items) {
+    flushPromise = queueAll().then(function (items) {
       var chain = Promise.resolve();
       (items || []).forEach(function (item) {
         chain = chain.then(function () {
@@ -1109,12 +1119,15 @@
       return refreshQueueChip();
     }).then(function (left) {
       flushing = false;
+      flushPromise = null;
       if (locked) { lockOut(); return sent; }
       if (sent > 0 && !silent) {
         toast(left ? t('okFlushedLeft', { n: sent, left: left }) : t('okFlushed', { n: sent }), 'ok');
       }
       return sent;
-    }).catch(function () { flushing = false; return 0; });
+    }).catch(function () { flushing = false; flushPromise = null; return 0; });
+
+    return flushPromise;
   }
 
   /* ------------------------------------------------------------
@@ -1338,16 +1351,21 @@
       var b = $('pendAllBtn');
       b.disabled = true;
       b.textContent = t('pendSending');
-      flushQueue(false).then(function () {
-        b.textContent = t('pendSendAll');
-        return queueAll();
-      }).then(function (items) {
-        paintPendList(items);
-        if (!items || !items.length) closePendSheet();
-      }).catch(function () {
+
+      // الزر يعود إلى حاله في كل الأحوال — نجاحاً أو فشلاً
+      var done = function () {
         b.disabled = false;
         b.textContent = t('pendSendAll');
-      });
+      };
+
+      flushQueue(false)
+        .then(queueAll)
+        .then(function (items) {
+          done();
+          paintPendList(items);
+          if (!items || !items.length) closePendSheet();
+        })
+        .catch(done);
     });
 
     ['roadNo', 'kmFrom', 'kmTo', 'lat', 'lng', 'notes', 'assetTypeOther'].forEach(function (id) {
