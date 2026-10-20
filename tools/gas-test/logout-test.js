@@ -11,6 +11,7 @@ const OUT = process.env.SP || '.';
 const PHOTO = __dirname + '/test-bridge.jpg';
 
 const CFG = `window.CONFIG={ENDPOINT:'https://script.google.com/macros/s/FAKE/exec',
+ DIRECTIONS:[{value:'رئيسي',en:'Main'},{value:'عكسي',en:'Opposite'}],
  ASSET_TYPES:[{value:'جسر',en:'Bridge'},{value:'تجمع رمال',en:'Sand'}],
  CONDITIONS:[{value:'سليم',en:'Sound',tone:'good'},{value:'عيب رئيسي',en:'Major',tone:'bad'}],
  GPS_TARGET_ACCURACY_M:8, GPS_MAX_WAIT_S:6, GPS_WARN_ACCURACY_M:30,
@@ -39,11 +40,11 @@ const ok = (c, l, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + l + (x ? '  �
   const sent = [];
   await page.route('**/macros/s/**', r => {
     const J = o => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
-    if (r.request().method() === 'GET') return J({ ok: true, version: 4 });
+    if (r.request().method() === 'GET') return J({ ok: true, version: 6 });
     const b = JSON.parse(r.request().postData());
     const name = USERS[b.code];
     if (b.action === 'auth') {
-      return name ? J({ ok: true, name: name, version: 4 })
+      return name ? J({ ok: true, name: name, version: 6 })
                   : J({ ok: false, revoked: true, error: 'رمز غير صحيح' });
     }
     if (!online) return r.abort('failed');
@@ -54,6 +55,7 @@ const ok = (c, l, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + l + (x ? '  �
 
   const fill = async (km) => {
     await page.fill('#roadNo', '75');
+    await page.click('.chip[data-value="رئيسي"]');
     await page.click('.chip[data-value="تجمع رمال"]');
     await page.click('#gpsBtn');
     await page.waitForFunction(() => document.getElementById('lat').value !== '', null, { timeout: 15000 });

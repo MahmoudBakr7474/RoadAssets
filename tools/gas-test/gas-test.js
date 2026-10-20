@@ -50,9 +50,13 @@ ok(recs.getLastRow() >= 2, 'وفيه صف بيانات — زي جدوله با�
 call('setup');
 ok(recs.getRange(1, 3).getValue() === 'المهندس المسؤول (Engineer)', 'العنوان اتصحّح رغم وجود صفوف',
    recs.getRange(1, 3).getValue());
-ok(recs.getRange(1, 6).getValue() === 'من كم (KM From)', 'عمود «من كم» اتكتب',
-   recs.getRange(1, 6).getValue());
-ok(recs.getRange(1, 7).getValue() === 'إلى كم (KM To)', 'عمود «إلى كم» اتكتب');
+// نقرأ المواضع من HEADERS نفسها بدل أرقام ثابتة تتعطّل مع كل عمود جديد
+const HDRS = vm.runInContext('HEADERS', ctx);
+const at = (name) => HDRS.findIndex(h => h.indexOf(name) === 0) + 1;
+ok(recs.getRange(1, at('من كم')).getValue() === 'من كم (KM From)', 'عمود «من كم» اتكتب',
+   'عمود ' + at('من كم'));
+ok(recs.getRange(1, at('إلى كم')).getValue() === 'إلى كم (KM To)', 'عمود «إلى كم» اتكتب');
+ok(recs.getRange(1, at('الاتجاه')).getValue() === 'الاتجاه (Direction)', 'وعمود الاتجاه كمان');
 ok(log.some(l => l.indexOf('تنبيه:') === 0), 'نبّه على الصفوف القديمة',
    (log.find(l => l.indexOf('تنبيه:') === 0) || '').slice(0, 60));
 
@@ -136,6 +140,7 @@ const colOf = (name) => HDR.findIndex(h => h.indexOf(name) === 0) + 1;
 
 const rec = {
   recordId: 'test-1', capturedAt: new Date().toISOString(), roadNo: '75',
+  direction: 'عكسي',
   assetType: 'تجمع رمال', kmFrom: 5, kmTo: 9, condition: 'عيب رئيسي',
   notes: '=SUM(1+1) اختبار', lat: 30.04442, lng: 31.235712, accuracy: 8,
   photoName: 'p.jpg', photoType: 'image/jpeg', photoSize: 1000,
@@ -143,6 +148,9 @@ const rec = {
 r = post({ action: 'record', code: ENG, record: rec, photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
 ok(r.ok === true && r.row > 1, 'السجل اتكتب', 'صف ' + r.row);
 ok(recs.getRange(r.row, colOf('المهندس المسؤول')).getValue() === 'م. أحمد سمير', 'المهندس المسؤول');
+ok(colOf('الاتجاه') === colOf('رقم الطريق') + 1 && colOf('نوع الأصل') === colOf('الاتجاه') + 1,
+   'عمود الاتجاه بين رقم الطريق ونوع الأصل', 'عمود ' + colOf('الاتجاه'));
+ok(recs.getRange(r.row, colOf('الاتجاه')).getValue() === 'عكسي', 'الاتجاه اتكتب');
 ok(recs.getRange(r.row, colOf('نوع الأصل')).getValue() === 'تجمع رمال', 'نوع الأصل الجديد');
 ok(recs.getRange(r.row, colOf('من كم')).getValue() === 5, 'من كم');
 ok(recs.getRange(r.row, colOf('إلى كم')).getValue() === 9, 'إلى كم');

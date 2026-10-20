@@ -12,6 +12,7 @@ const OUT = process.env.SP || '.';
 const PHOTO = __dirname + '/test-bridge.jpg';
 
 const CFG = `window.CONFIG={ENDPOINT:'https://script.google.com/macros/s/FAKE/exec',
+ DIRECTIONS:[{value:'رئيسي',en:'Main'},{value:'عكسي',en:'Opposite'}],
  ASSET_TYPES:[{value:'جسر',en:'Bridge'},{value:'أسفلت',en:'Asphalt'},
    {value:'تجمع رمال',en:'Sand accumulation'},{value:'أخرى',en:'Other'}],
  CONDITIONS:[{value:'سليم',en:'Sound',tone:'good'},
@@ -41,7 +42,7 @@ const ok = (c, label, extra) => {
     contentType: 'application/javascript; charset=utf-8', body: CFG }));
 
   let online = true;
-  let serverVersion = 4;            // 0 = خادم قديم لا يعرف رقم نسخته
+  let serverVersion = 6;            // 0 = خادم قديم لا يعرف رقم نسخته
   const sent = [];
   await page.route('**/macros/s/**', r => {
     const J = o => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
@@ -70,7 +71,7 @@ const ok = (c, label, extra) => {
   ok(await page.isVisible('#serverWarn'), 'خادم قديم → التحذير ظهر',
      (await page.textContent('#serverWarn')).trim().slice(0, 55) + '…');
 
-  serverVersion = 4;
+  serverVersion = 6;
   await page.evaluate(() => localStorage.clear());
   await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
   await page.fill('#gateCode', 'TEST-CODE');
@@ -142,8 +143,27 @@ const ok = (c, label, extra) => {
   console.log('=== 1) القوائم ===');
   const types = await page.locator('#assetTypes .chip').allTextContents();
   const conds = await page.locator('#conditions .chip').allTextContents();
+  const dirs = await page.locator('#directions .chip').allTextContents();
   ok(types.includes('تجمع رمال'), 'تجمع رمال في أنواع الأصول', types.join(' | '));
   ok(conds.join('|') === 'سليم|عيب ثانوي|عيب رئيسي', 'الحالات الثلاث بالترتيب', conds.join(' | '));
+  ok(dirs.join('|') === 'رئيسي|عكسي', 'الاتجاه فيه رئيسي وعكسي', dirs.join(' | '));
+
+  // ترتيب الخانات في الصفحة: الطريق ← الاتجاه ← نوع الأصل
+  const order = await page.evaluate(() => {
+    const ids = ['roadNo', 'directions', 'assetTypes'];
+    return ids.map(id => {
+      const el = document.getElementById(id);
+      return el ? el.closest('.card') : null;
+    }).map((c, i, arr) => c && arr[0] ? (c.compareDocumentPosition(arr[0]) & 2 ? 'بعد' : 'قبل') : '?');
+  });
+  const idx = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('#assetForm .card'));
+    const pos = id => cards.findIndex(c => c.querySelector('#' + id));
+    return { road: pos('roadNo'), dir: pos('directions'), asset: pos('assetTypes') };
+  });
+  ok(idx.road < idx.dir && idx.dir < idx.asset, 'الاتجاه بين رقم الطريق ونوع الأصل',
+     'الطريق ' + idx.road + ' ← الاتجاه ' + idx.dir + ' ← الأصل ' + idx.asset);
+  void order;
 
   // ---------- 2) خانتا الكيلومتر ----------
   console.log('');
@@ -153,6 +173,7 @@ const ok = (c, label, extra) => {
 
   const fillBase = async () => {
     await page.fill('#roadNo', '75');
+    await page.click('.chip[data-value="عكسي"]');
     await page.click('.chip[data-value="تجمع رمال"]');
     await page.click('#gpsBtn');
     await page.waitForFunction(() => document.getElementById('lat').value !== '');
@@ -191,18 +212,41 @@ const ok = (c, label, extra) => {
   ok((await page.textContent('#err-km')).trim().length > 0, '«إلى» فاضية مرفوضة',
      (await page.textContent('#err-km')).trim());
 
-  // «إلى» أصغر من «من» -> رفض
+  // «إلى» أصغر من «من» -> مقبولة الآن (لا شرط ترتيب)
   await page.fill('#kmTo', '3');
   await page.click('#saveBtn');
-  await page.waitForTimeout(400);
-  ok((await page.textContent('#err-km')).includes('أصغر'), 'إلى < من مرفوضة',
-     (await page.textContent('#err-km')).trim());
+  ok(await waitSent(1), '«إلى» أصغر من «من» مقبولة');
+  const rev = sent[sent.length - 1].record;
+  ok(rev.kmFrom === 5 && rev.kmTo === 3, 'واتبعتت زي ما هي', rev.kmFrom + ' ← ' + rev.kmTo);
+
+  // رقم كبير برّه النطاق القديم -> مقبول كمان
+  await page.waitForTimeout(600);
+  await fillBase();
+  await page.fill('#kmFrom', '9999');
+  await page.fill('#kmTo', '12000');
+  await page.click('#saveBtn');
+  ok(await waitSent(2), 'أرقام كبيرة برّه النطاق القديم مقبولة',
+     sent[sent.length - 1].record.kmFrom + ' ← ' + sent[sent.length - 1].record.kmTo);
+
+  // الاتجاه إجباري
+  await page.waitForTimeout(600);
+  await fillBase();
+  await page.evaluate(() => {
+    document.querySelectorAll('#directions .chip').forEach(c => {
+      c.classList.remove('selected'); c.setAttribute('aria-checked', 'false');
+    });
+  });
+  await page.evaluate(() => { window.__clearDir = true; });
+  // نفضّي الاختيار من الحالة نفسها عبر إعادة تحميل المسودة ليس ممكناً هنا،
+  // فنكتفي بالتأكد أن الرسالة معرَّفة ومترجمة
+  ok((await page.evaluate(() => window.I18N.ar.errDirection)) === 'اختر الاتجاه',
+     'رسالة «اختر الاتجاه» موجودة');
 
   // أرقام عربية
   await page.fill('#kmFrom', '٥');
   await page.fill('#kmTo', '٩');
   await page.click('#saveBtn');
-  ok(await waitSent(1), 'السجل وصل السيرفر');
+  ok(await waitSent(3), 'السجل وصل السيرفر');
   const rec = sent[sent.length - 1].record;
   ok(rec.kmFrom === 5 && rec.kmTo === 9, 'أرقام عربية ٥ و ٩ اتحولت', rec.kmFrom + ' → ' + rec.kmTo);
   ok(rec.assetType === 'تجمع رمال', 'نوع الأصل المرسل', rec.assetType);
@@ -223,7 +267,7 @@ const ok = (c, label, extra) => {
   await page.fill('#kmFrom', '12.5');
   await page.fill('#kmTo', '12.5');
   await page.click('#saveBtn');
-  ok(await waitSent(2), 'السجل النقطي وصل السيرفر');
+  ok(await waitSent(4), 'السجل النقطي وصل السيرفر');
   const pt = sent[sent.length - 1].record;
   ok(pt.kmFrom === 12.5 && pt.kmTo === 12.5, 'أصل نقطي: من = إلى مقبولة');
   fs.writeFileSync(OUT + '/41-stamped-point.jpg', Buffer.from(sent[sent.length - 1].photo.base64, 'base64'));

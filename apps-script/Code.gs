@@ -33,7 +33,7 @@ var PHOTO_FOLDER = 'صور أصول الطرق';
  * التطبيق يقرؤه عند الدخول، فإن وجد الخادم أقدم منه نبّه فوراً — بدل أن
  * تُكتب الحقول في أعمدة خاطئة بصمت كما حدث قبل.
  */
-var SERVER_VERSION = 5;
+var SERVER_VERSION = 6;
 
 /**
  * مقاس الصورة في الجدول.
@@ -90,6 +90,7 @@ var HEADERS = [
   'التاريخ والوقت (Date & Time)',
   'المهندس المسؤول (Engineer)',
   'رقم الطريق (Road No.)',
+  'الاتجاه (Direction)',
   'نوع الأصل (Asset Type)',
   'من كم (KM From)',
   'إلى كم (KM To)',
@@ -103,14 +104,14 @@ var HEADERS = [
   'معرّف السجل (Record ID)'
 ];
 
-var COL_COND = 8;
-var COL_MAP = 12;
-var COL_PHOTO = 13;     // الصورة نفسها، كبيرة وواضحة
-var COL_LINK = 14;      // يفتح الأصل بدقته الكاملة في Drive
-var COL_RECID = 15;
+var COL_COND = 9;
+var COL_MAP = 13;
+var COL_PHOTO = 14;     // الصورة نفسها، كبيرة وواضحة
+var COL_LINK = 15;      // يفتح الأصل بدقته الكاملة في Drive
+var COL_RECID = 16;
 
-var COL_WIDTHS = [45, 145, 120, 95, 110, 85, 85, 95, 200, 105, 105, 95, PHOTO_COL_WIDTH, 140, 90];
-var TEXT_COLS = [3, 4, 5, 8, 9, 15];
+var COL_WIDTHS = [45, 145, 120, 95, 85, 110, 85, 85, 95, 200, 105, 105, 95, PHOTO_COL_WIDTH, 140, 90];
+var TEXT_COLS = [3, 4, 5, 6, 9, 10, 16];
 
 var USER_HEADERS = [
   'الاسم (Name)',
@@ -565,11 +566,12 @@ function writeRecord(sheet, row, rec, photo, engineer) {
   var kmFrom = (rec.kmFrom === '' || rec.kmFrom == null) ? rec.km : rec.kmFrom;
   var kmTo = (rec.kmTo === '' || rec.kmTo == null) ? kmFrom : rec.kmTo;
 
-  sheet.getRange(row, 1, 1, 11).setValues([[
+  sheet.getRange(row, 1, 1, 12).setValues([[
     row - 1,
     when,
     engineer || '',
     rec.roadNo || '',
+    rec.direction || '',
     rec.assetType || '',
     (kmFrom === '' || kmFrom == null) ? '' : Number(kmFrom),
     (kmTo === '' || kmTo == null) ? '' : Number(kmTo),
@@ -580,9 +582,9 @@ function writeRecord(sheet, row, rec, photo, engineer) {
   ]]);
 
   sheet.getRange(row, 2).setNumberFormat('yyyy-mm-dd hh:mm');
-  sheet.getRange(row, 6, 1, 2).setNumberFormat('0.000');
-  sheet.getRange(row, 10, 1, 2).setNumberFormat('0.000000');
-  sheet.getRange(row, 9).setWrap(true);
+  sheet.getRange(row, 7, 1, 2).setNumberFormat('0.000');
+  sheet.getRange(row, 11, 1, 2).setNumberFormat('0.000000');
+  sheet.getRange(row, 10).setWrap(true);
   sheet.getRange(row, COL_RECID).setValue(rec.recordId);
   sheet.getRange(row, 1, 1, HEADERS.length).setVerticalAlignment('middle');
 

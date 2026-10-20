@@ -9,6 +9,13 @@ window.CONFIG = {
   //     يجب أن ينتهي بـ /exec
   ENDPOINT: 'https://script.google.com/macros/s/AKfycbwbBQcQTjRdtgoNWv2HQm816037MkhWglkL_4_wP0zZPsD6Sjn64XD69LlVErm3WO2_nA/exec',
 
+  // (1ب) اتجاه الطريق — يظهر بين رقم الطريق ونوع الأصل، ويبقى محفوظاً
+  //      من السجل السابق لأن المهندس يمسح اتجاهاً كاملاً عادةً.
+  DIRECTIONS: [
+    { value: 'رئيسي', en: 'Main' },
+    { value: 'عكسي',  en: 'Opposite' },
+  ],
+
   // (2) أنواع الأصول — value هي القيمة التي تُسجَّل في الجدول دائماً بالعربية،
   //     و en هي الترجمة التي تظهر للمستخدم عند اختيار اللغة الإنجليزية.
   ASSET_TYPES: [

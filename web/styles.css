@@ -151,6 +151,10 @@ main { padding: 14px 14px 0; max-width: 620px; margin: 0 auto; }
   color: #fff; font-weight: 700;
   box-shadow: 0 2px 8px rgba(249, 115, 22, .35);
 }
+/* الاتجاه: خياران فقط، فيأخذان نصف العرض كلّ واحد — أسهل في الضغط بإصبع */
+.chips-dir .chip { flex: 1; min-width: 0; justify-content: center; }
+.chips-dir .chip.selected { background: var(--navy); border-color: var(--navy); box-shadow: 0 2px 8px rgba(26,31,113,.3); }
+
 .chips-cond .chip.selected[data-tone="good"] { background: var(--good);   border-color: var(--good);   box-shadow: 0 2px 8px rgba(22,163,74,.3); }
 .chips-cond .chip.selected[data-tone="bad"]  { background: var(--danger); border-color: var(--danger); box-shadow: 0 2px 8px rgba(220,38,38,.3); }
 .chips-cond .chip.selected[data-tone="warn"] { background: var(--warn);   border-color: var(--warn);   box-shadow: 0 2px 8px rgba(217,119,6,.3); }

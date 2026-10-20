@@ -87,6 +87,7 @@
      الحالة
      ------------------------------------------------------------ */
   var state = {
+    direction: '',
     assetType: '',
     condition: '',
     accuracy: null,
@@ -168,6 +169,11 @@
 
   /* تُستدعى عند بدء التشغيل وعند تغيير اللغة — تحافظ على الاختيار الحالي */
   function buildChipSets() {
+    buildChips($('directions'), CFG.DIRECTIONS || [], function (v) {
+      state.direction = v;
+      clearError('direction');
+      saveDraft();
+    });
     buildChips($('assetTypes'), CFG.ASSET_TYPES || [], function (v) {
       state.assetType = v;
       $('assetTypeOther').classList.toggle('is-hidden', v !== 'أخرى');
@@ -180,6 +186,7 @@
       clearError('condition');
       saveDraft();
     });
+    if (state.direction) selectChip($('directions'), state.direction);
     if (state.assetType) selectChip($('assetTypes'), state.assetType);
     if (state.condition) selectChip($('conditions'), state.condition);
     $('assetTypeOther').classList.toggle('is-hidden', state.assetType !== 'أخرى');
@@ -355,6 +362,7 @@
   function snapshot() {
     return {
       roadNo: $('roadNo').value,
+      direction: state.direction,
       assetType: state.assetType,
       assetTypeOther: $('assetTypeOther').value,
       kmFrom: $('kmFrom').value,
@@ -554,7 +562,7 @@
   /* نسخة الخادم التي يتوقّعها هذا التطبيق.
      إن كان المنشور أقدم فحقول السجل تُكتب في أعمدة خاطئة بصمت — وهذا حدث
      فعلاً. فنُظهر تحذيراً صريحاً بدل أن تمرّ بيانات مغلوطة إلى الجدول. */
-  var NEEDS_SERVER = 4;
+  var NEEDS_SERVER = 6;
 
   function checkServerVersion(data) {
     var v = Number(data && data.version) || 0;
@@ -921,7 +929,9 @@
       when.slice(0, 10) + '   ' + when.slice(11, 16) + '   UTC' + when.slice(19),
       // الدقة لا تُطبع: تظهر في التطبيق فقط، ولا تذهب إلى الجدول ولا إلى الصورة
       'LAT ' + Number(rec.lat).toFixed(6) + '    LNG ' + Number(rec.lng).toFixed(6),
-      'RD ' + rec.roadNo + '    KM ' + Number(rec.kmFrom).toFixed(3) +
+      // الختم لاتيني ليقرأه أي جنسية، فنترجم الاتجاه بدل كتابته بالعربية
+      'RD ' + rec.roadNo + (rec.direction === 'عكسي' ? '  OPP' : rec.direction ? '  MAIN' : '') +
+        '    KM ' + Number(rec.kmFrom).toFixed(3) +
         (Number(rec.kmTo) !== Number(rec.kmFrom) ? ' > ' + Number(rec.kmTo).toFixed(3) : ''),
     ];
 
@@ -1013,7 +1023,7 @@
     if (card) card.classList.remove('invalid');
   }
   function clearAllErrors() {
-    ['roadNo', 'assetType', 'km', 'loc', 'condition', 'photo'].forEach(clearError);
+    ['roadNo', 'direction', 'assetType', 'km', 'loc', 'condition', 'photo'].forEach(clearError);
   }
 
   function collectAndValidate() {
@@ -1023,11 +1033,14 @@
     var roadNo = $('roadNo').value.trim();
     if (!roadNo) { showError('roadNo', t('errRoad')); bad = bad || 'roadNo'; }
 
+    if (!state.direction) { showError('direction', t('errDirection')); bad = bad || 'direction'; }
+
     var assetType = state.assetType;
     if (assetType === 'أخرى') assetType = $('assetTypeOther').value.trim();
     if (!assetType) { showError('assetType', t('errAsset')); bad = bad || 'assetType'; }
 
-    // «من» و«إلى» إجباريتان حتى لو متساويتين — الأصل النقطي يكرّر الرقم
+    /* «من» و«إلى» رقمان فقط، بلا أي شرط بينهما: الثاني قد يكون أصغر أو أكبر
+       أو مساوياً. المهندس يعرف طريقه أكثر من أي قاعدة نكتبها هنا. */
     var fromRaw = normalizeDigits($('kmFrom').value);
     var toRaw = normalizeDigits($('kmTo').value);
     var kmFrom = parseFloat(fromRaw);
@@ -1035,10 +1048,6 @@
 
     if (fromRaw === '' || toRaw === '' || isNaN(kmFrom) || isNaN(kmTo)) {
       showError('km', t('errKmNum')); bad = bad || 'km';
-    } else if (kmFrom < 0 || kmFrom > 5000 || kmTo < 0 || kmTo > 5000) {
-      showError('km', t('errKmRange')); bad = bad || 'km';
-    } else if (kmTo < kmFrom) {
-      showError('km', t('errKmOrder')); bad = bad || 'km';
     }
 
     var lat = parseFloat(normalizeDigits($('lat').value));
@@ -1059,6 +1068,7 @@
       recordId: uuid(),
       capturedAt: localIso(new Date()),
       roadNo: roadNo,
+      direction: state.direction,
       assetType: assetType,
       kmFrom: kmFrom,
       kmTo: kmTo,
@@ -1173,7 +1183,7 @@
     btn.classList.add('sending');
     btn.textContent = t('stamping');
 
-    saveSticky({ roadNo: rec.roadNo, assetType: state.assetType });
+    saveSticky({ roadNo: rec.roadNo, direction: state.direction, assetType: state.assetType });
 
     function finish(msg, kind) {
       btn.disabled = false;
@@ -1229,6 +1239,7 @@
       if (isEmptyDraft(d)) return false;
 
       $('roadNo').value = d.roadNo || '';
+      if (d.direction) { state.direction = d.direction; selectChip($('directions'), d.direction); }
       if (d.assetType) { state.assetType = d.assetType; selectChip($('assetTypes'), d.assetType); }
       $('assetTypeOther').value = d.assetTypeOther || '';
       $('assetTypeOther').classList.toggle('is-hidden', d.assetType !== 'أخرى');
@@ -1262,6 +1273,7 @@
 
     var sticky = loadSticky();
     if (sticky.roadNo) $('roadNo').value = sticky.roadNo;
+    if (sticky.direction) state.direction = sticky.direction;
     if (sticky.assetType) state.assetType = sticky.assetType;
 
     applyLang(saved);
