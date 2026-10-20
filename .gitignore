@@ -24,3 +24,6 @@ tools/gas-test/*.jpg
 Thumbs.db
 desktop.ini
 *.lnk
+
+# اعتماد clasp يعيش في ~/.clasprc.json خارج المستودع — لا تنقله إلى هنا أبداً
+.clasprc.json
