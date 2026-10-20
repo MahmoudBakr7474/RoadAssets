@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>إدارة المستخدمين — حصر أصول الطرق</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1f71">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+
+<body class="locked">
+
+<!-- ======== دخول المدير ======== -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <img class="gate-logo" src="icons/icon-192.png" alt="">
+    <h1 class="gate-app">إدارة المستخدمين</h1>
+    <h2 class="gate-title">رمز المدير</h2>
+    <p class="gate-hint">هذه الصفحة للمدير وحده. منها تُنشئ حسابات المهندسين وتوقفها.</p>
+
+    <input id="adminCode" class="input gate-input" type="password" dir="ltr"
+           autocomplete="off" autocorrect="off" spellcheck="false"
+           autocapitalize="characters" enterkeyhint="go" maxlength="24" placeholder="••••-••••-••••">
+
+    <button type="button" id="loginBtn" class="btn btn-save">دخول</button>
+    <p id="loginErr" class="err gate-err"></p>
+  </div>
+</div>
+
+<!-- ======== لوحة الإدارة ======== -->
+<header class="topbar">
+  <div class="topbar-title">
+    <span class="logo" aria-hidden="true">🛡️</span>
+    <span>إدارة المستخدمين</span>
+  </div>
+  <div class="topbar-actions">
+    <button type="button" id="refreshBtn" class="lang-btn">تحديث</button>
+    <button type="button" id="logoutBtn" class="lang-btn">خروج</button>
+  </div>
+</header>
+
+<main class="admin-main">
+
+  <section class="card" id="statsCard">
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="card">
+    <h2 class="sec-title">إضافة مهندس</h2>
+    <p class="sec-hint">
+      أنشئ الحساب هنا، ثم أرسل الرمز للمهندس. المهندس لا يملك تغيير اسمه ولا رمزه —
+      إصدار الصلاحيات وإيقافها بيدك وحدك.
+    </p>
+    <div class="new-row">
+      <input id="newName" class="input" type="text" placeholder="اسم المهندس كاملاً" autocomplete="off">
+      <input id="newPhone" class="input" type="tel" inputmode="tel" dir="ltr" placeholder="رقم الهاتف (اختياري)" autocomplete="off">
+      <button type="button" id="createBtn" class="btn btn-save">إنشاء حساب</button>
+    </div>
+    <p id="createErr" class="err"></p>
+    <div id="createdBox" class="created is-hidden">
+      <div class="created-head">تم إنشاء الحساب ✓</div>
+      <div class="created-name" id="createdName"></div>
+      <div class="created-code" id="createdCode"></div>
+      <div class="created-actions">
+        <button type="button" id="copyBtn" class="btn btn-photo">نسخ الرمز</button>
+        <a id="waBtn" class="btn btn-photo btn-ghost" target="_blank" rel="noopener">إرسال واتساب</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="sec-title">المستخدمون</h2>
+    <div id="pendingWrap"></div>
+    <div id="usersWrap" class="users-wrap">
+      <p class="muted">جارٍ التحميل…</p>
+    </div>
+    <p class="sheet-link"><a id="sheetLink" target="_blank" rel="noopener">فتح الجدول في Google Sheets ↗</a></p>
+  </section>
+
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+/* ============================================================
+   صفحة إدارة المستخدمين — تكملة لـ styles.css
+   ============================================================ */
+
+.admin-main { padding: 14px; max-width: 900px; margin: 0 auto; }
+
+.sec-title {
+  margin: 0 0 6px;
+  font-size: 1.02rem; font-weight: 800; color: var(--navy);
+}
+.sec-hint { margin: 0 0 14px; font-size: .85rem; color: var(--muted); line-height: 1.7; }
+.muted { color: var(--muted); font-size: .9rem; }
+
+/* ---------- الأرقام السريعة ---------- */
+.stats { display: flex; flex-wrap: wrap; gap: 10px; }
+.stat {
+  flex: 1 1 110px; text-align: center;
+  background: #fbfcfe; border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px 8px;
+}
+.stat-n { font-size: 1.5rem; font-weight: 800; color: var(--navy); line-height: 1.2; }
+.stat-l { font-size: .76rem; color: var(--muted); margin-top: 2px; }
+.stat.good .stat-n { color: var(--good); }
+.stat.warn .stat-n { color: var(--warn); }
+.stat.bad  .stat-n { color: var(--danger); }
+
+/* ---------- إضافة مهندس ---------- */
+.new-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.new-row .input { flex: 1 1 200px; }
+.new-row .btn { flex: 0 0 auto; padding: 0 20px; }
+
+.created {
+  margin-top: 14px; padding: 14px;
+  background: #f0fdf4; border: 1.5px solid var(--good);
+  border-radius: 12px; text-align: center;
+}
+.created-head { font-weight: 800; color: #166534; margin-bottom: 8px; }
+.created-name { font-weight: 700; margin-bottom: 6px; }
+.created-code {
+  font-size: 1.5rem; font-weight: 800; letter-spacing: 3px;
+  direction: ltr; color: var(--ink);
+  background: #fff; border: 1px dashed var(--good);
+  border-radius: 10px; padding: 10px; margin-bottom: 12px;
+}
+.created-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.created-actions .btn { flex: 1 1 150px; text-decoration: none; }
+
+/* ---------- قائمة المستخدمين ---------- */
+.users-wrap { display: flex; flex-direction: column; gap: 10px; }
+
+.user {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px; background: #fbfcfe;
+}
+.user.is-off { opacity: .62; }
+.user.is-pending { border-color: var(--warn); background: #fffbeb; }
+
+.user-dot { width: 10px; height: 10px; border-radius: 50%; background: #cbd0dd; flex: 0 0 auto; }
+.user-dot.on { background: var(--good); box-shadow: 0 0 0 3px rgba(22,163,74,.2); }
+
+.user-main { flex: 1 1 180px; min-width: 0; }
+.user-name { font-weight: 700; }
+.user-meta { font-size: .78rem; color: var(--muted); margin-top: 2px; }
+.user-badge {
+  display: inline-block; font-size: .7rem; font-weight: 700;
+  padding: 1px 7px; border-radius: 999px; margin-inline-start: 6px;
+  background: var(--navy); color: #fff;
+}
+
+.user-code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: .95rem; font-weight: 700; direction: ltr;
+  background: #fff; border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer;
+}
+.user-code:active { background: #fff7ed; }
+
+.user-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.mini {
+  font-family: inherit; font-size: .82rem; font-weight: 700;
+  min-height: 38px; padding: 0 14px; border: 0; border-radius: 9px;
+  cursor: pointer; color: #fff;
+}
+.mini:disabled { opacity: .5; cursor: default; }
+.mini.approve { background: var(--good); }
+.mini.stop    { background: var(--danger); }
+.mini.start   { background: var(--sky); }
+.mini.wa      { background: #25d366; text-decoration: none; display: inline-flex; align-items: center; }
+
+.sheet-link { margin: 14px 0 0; text-align: center; font-size: .85rem; }
+.sheet-link a { color: var(--navy); font-weight: 700; }
+
+@media (prefers-color-scheme: dark) {
+  .stat, .user, .user-code { background: #232735; }
+  .created { background: #16281c; }
+  .created-code { background: #1c1f29; }
+  .user.is-pending { background: #2a2413; }
+  .sheet-link a { color: #93a4ff; }
+}
+
+.pending-note { color: var(--warn); font-weight: 700; }

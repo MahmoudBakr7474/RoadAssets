@@ -1,0 +1,838 @@
+/**
+ * ============================================================
+ *  حصر أصول الطرق — السيرفر (Google Apps Script)
+ *
+ *  يستقبل السجل من الهاتف، ويتحقق من صلاحية المستخدم،
+ *  ثم يحفظ الصورة في Drive ويضيف صفاً في الجدول والصورة داخله.
+ *
+ *  التركيب: افتح الجدول ثم Extensions ثم Apps Script والصق هذا الكود.
+ *  ============================================================
+ */
+
+// ---------------- الإعدادات ----------------
+
+/**
+ * معرّف الجدول. اتركه فارغاً ما دام الكود ملصقاً داخل الجدول نفسه
+ * (Extensions ← Apps Script) — فهو يصل إليه تلقائياً.
+ * املأه فقط إن نقلت الكود إلى مشروع Apps Script مستقل.
+ * المعرّف تجده في رابط الجدول بين /d/ و /edit
+ */
+var SPREADSHEET_ID = '';
+
+/** اسم تبويب السجلات */
+var SHEET_NAME = 'الأصول';
+
+/** اسم تبويب الصلاحيات — منه تمنح الوصول وتوقفه */
+var USERS_SHEET = 'المستخدمون';
+
+/** مجلد الصور في Drive (يُنشأ تلقائياً أول مرة) */
+var PHOTO_FOLDER = 'صور أصول الطرق';
+
+/**
+ * رقم نسخة الخادم. يرتفع كلما تغيّر شكل البيانات.
+ * التطبيق يقرؤه عند الدخول، فإن وجد الخادم أقدم منه نبّه فوراً — بدل أن
+ * تُكتب الحقول في أعمدة خاطئة بصمت كما حدث قبل.
+ */
+var SERVER_VERSION = 5;
+
+/**
+ * مقاس الصورة في الجدول.
+ *
+ * العرض ثابت، والارتفاع يُحسب من نسبة الصورة نفسها فتملأ الخلية بدل أن
+ * تتحشر في مستطيل ثابت وتترك فراغاً على الجانبين. صورة الهاتف طولية
+ * (3024×4032) فتأخذ صفاً عالياً، والعرضية تأخذ صفاً منخفضاً.
+ *
+ * DISPLAY_HEIGHT تُستعمل فقط حين لا يرسل التطبيق مقاس الصورة (نسخة أقدم).
+ */
+var PHOTO_COL_WIDTH = 320;
+var PHOTO_MAX_ROW_H = 420;
+var PHOTO_MIN_ROW_H = 120;
+var PHOTO_DISPLAY_HEIGHT = 240;
+
+/**
+ * صورة تملأ الخلية في عمود «الصورة»: أوضح شكل، وتتحرك مع الفرز والتصفية.
+ *
+ * ثمنها أن Google يشترط رابطاً يستطيع الوصول إليه ليعرض الصورة، فتُفتح
+ * مشاركة ملفات الصور على «أي شخص لديه الرابط». الرابط معرّف عشوائي طويل
+ * غير مفهرس ولا يمكن تخمينه، والجدول نفسه يبقى خاصاً.
+ *
+ * اجعلها false إن أردت أن تبقى الصور خاصة تماماً — يبقى عمود «المعاينة»
+ * والرابط يعملان كما هما.
+ */
+var PHOTO_IN_CELL = true;
+
+/**
+ * اجعلها true إذا أردت أن يفتح رابط الصورة لأي شخص يملكه
+ * (مفيد إذا كان المكتب يفتح الجدول من حساب Google آخر).
+ * ملاحظة: PHOTO_IN_CELL يفعّل المشاركة ضمناً لأنه يحتاجها.
+ */
+var MAKE_PHOTOS_LINK_SHARED = false;
+
+/** القيم المقبولة في عمود الحالة بتبويب المستخدمين */
+var STATUS_ACTIVE = 'مفعّل';
+var STATUS_OFF = 'موقوف';
+var STATUS_PENDING = 'قيد الموافقة';
+
+/** الأدوار: المدير وحده يفتح صفحة /admin ويصدر الأكواد ويوقفها */
+var ROLE_ADMIN = 'مدير';
+var ROLE_ENG = 'مهندس';
+
+/** بريد المسؤول لتنبيهه بطلبات الصلاحية. اتركه فارغاً ليذهب إلى صاحب الجدول. */
+var NOTIFY_EMAIL = '';
+
+/** أقصى عدد طلبات معلّقة في وقت واحد — يمنع إغراق الجدول بطلبات عبثية */
+var MAX_PENDING = 20;
+
+// ---------------- أعمدة الجدول ----------------
+
+var HEADERS = [
+  'م (No.)',
+  'التاريخ والوقت (Date & Time)',
+  'المهندس المسؤول (Engineer)',
+  'رقم الطريق (Road No.)',
+  'نوع الأصل (Asset Type)',
+  'من كم (KM From)',
+  'إلى كم (KM To)',
+  'الحالة (Condition)',
+  'ملاحظات (Notes)',
+  'خط العرض (Latitude)',
+  'خط الطول (Longitude)',
+  'الخريطة (Map)',
+  'صورة (Photo)',
+  'رابط الصورة (Photo Link)',
+  'معرّف السجل (Record ID)'
+];
+
+var COL_COND = 8;
+var COL_MAP = 12;
+var COL_PHOTO = 13;     // الصورة نفسها، كبيرة وواضحة
+var COL_LINK = 14;      // يفتح الأصل بدقته الكاملة في Drive
+var COL_RECID = 15;
+
+var COL_WIDTHS = [45, 145, 120, 95, 110, 85, 85, 95, 200, 105, 105, 95, PHOTO_COL_WIDTH, 140, 90];
+var TEXT_COLS = [3, 4, 5, 8, 9, 15];
+
+var USER_HEADERS = [
+  'الاسم (Name)',
+  'رمز الدخول (Access Code)',
+  'الحالة (Status)',
+  'آخر ظهور (Last Seen)',
+  'عدد السجلات (Records)',
+  'الاتصال (Online)',
+  'الهاتف (Phone)',
+  'الدور (Role)'
+];
+
+/** خلال كم دقيقة من آخر ظهور يُعتبر المستخدم متصلاً */
+var ONLINE_WINDOW_MIN = 6;
+
+/** الجدول الذي نعمل عليه — مربوطاً كان أو بالمعرّف */
+function book() {
+  if (SPREADSHEET_ID) return SpreadsheetApp.openById(SPREADSHEET_ID);
+  var active = SpreadsheetApp.getActive();
+  if (!active) {
+    throw new Error('الكود غير مرتبط بجدول. املأ SPREADSHEET_ID في أعلى الملف.');
+  }
+  return active;
+}
+
+// ---------------- نقاط الدخول ----------------
+
+/** للتأكد من أن النشر يعمل: افتح رابط /exec في المتصفح */
+function doGet() {
+  return json({
+    ok: true,
+    service: 'حصر أصول الطرق',
+    version: SERVER_VERSION,
+    sheet: SHEET_NAME,
+    rows: Math.max(0, getSheet().getLastRow() - 1)
+  });
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+  } catch (err) {
+    return json({ ok: false, error: 'السيرفر مشغول — أعد المحاولة' });
+  }
+
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return json({ ok: false, error: 'لا توجد بيانات في الطلب' });
+    }
+
+    var payload = JSON.parse(e.postData.contents);
+
+    // طلب صلاحية جديد — لا يحتاج رمزاً، ولا يمنح وصولاً حتى يوافق المسؤول
+    if (payload.action === 'request') return handleRequest(payload);
+
+    var user = findUser(payload.code);
+
+    // التحقق يتكرر مع كل طلب، فالإيقاف يسري فوراً
+    if (!user) {
+      return json({ ok: false, revoked: true, error: 'رمز غير صحيح' });
+    }
+    if (user.pending) {
+      return json({ ok: false, pending: true, name: user.name, error: 'طلبك قيد مراجعة المسؤول' });
+    }
+    if (!user.active) {
+      return json({ ok: false, revoked: true, error: 'صلاحيتك موقوفة' });
+    }
+
+    // أوامر صفحة المدير — لا يفتحها إلا من دوره «مدير»
+    if (payload.action && payload.action.indexOf('admin') === 0) {
+      if (!user.isAdmin) {
+        return json({ ok: false, error: 'هذه الصفحة للمدير وحده' });
+      }
+      touchUser(user, 0);
+      if (payload.action === 'adminList')   return adminList();
+      if (payload.action === 'adminCreate') return adminCreate(payload);
+      if (payload.action === 'adminStatus') return adminStatus(payload);
+      return json({ ok: false, error: 'أمر غير معروف' });
+    }
+
+    if (payload.action === 'auth') {
+      touchUser(user, 0);
+      return json({ ok: true, name: user.name, isAdmin: !!user.isAdmin, version: SERVER_VERSION });
+    }
+
+    // نبضة يرسلها التطبيق كل بضع دقائق وهو مفتوح،
+    // لتُحدَّث خانة «آخر ظهور» فيَظهر المهندس متصلاً في الجدول.
+    if (payload.action === 'ping') {
+      touchUser(user, 0);
+      return json({ ok: true });
+    }
+
+    var rec = payload.record || {};
+    if (!rec.recordId) return json({ ok: false, error: 'السجل بلا معرّف' });
+
+    var sheet = getSheet();
+
+    // إذا وصل السجل نفسه مرتين (إعادة محاولة مثلاً) لا نكرّره
+    var existing = findRecordRow(sheet, rec.recordId);
+    if (existing > 0) return json({ ok: true, row: existing, duplicate: true });
+
+    var row = sheet.getLastRow() + 1;
+    writeRecord(sheet, row, rec, payload.photo, user.name);
+    touchUser(user, 1);
+
+    return json({ ok: true, row: row });
+
+  } catch (err) {
+    return json({ ok: false, error: String(err && err.message ? err.message : err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * يسجّل طلب صلاحية في الجدول بحالة «قيد الموافقة».
+ * يُنشأ الرمز فوراً ويُحفظ على هاتف الطالب، لكنه لا يفتح شيئاً
+ * حتى يحوّل المسؤول الحالة إلى «مفعّل» — فالموافقة بيده وحده.
+ */
+function handleRequest(payload) {
+  var name = String(payload.name || '').trim();
+  var phone = String(payload.phone || '').trim();
+  if (name.length < 3) return json({ ok: false, error: 'اكتب اسمك كاملاً' });
+
+  var sh = getUsersSheet();
+  var last = sh.getLastRow();
+  var pending = 0;
+
+  if (last >= 2) {
+    var rows = sh.getRange(2, 1, last - 1, 3).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      var st = String(rows[i][2] || '').trim();
+      if (st === STATUS_PENDING) pending++;
+      // طلب مكرر بنفس الاسم: نعيد الرمز نفسه بدل إنشاء صف جديد
+      if (st === STATUS_PENDING && String(rows[i][0] || '').trim() === name) {
+        return json({ ok: true, pending: true, code: String(rows[i][1] || '').trim(), name: name });
+      }
+    }
+  }
+  if (pending >= MAX_PENDING) {
+    return json({ ok: false, error: 'هناك طلبات كثيرة قيد المراجعة — راجع المسؤول' });
+  }
+
+  var code = makeCode();
+  var row = Math.max(last, 1) + 1;
+  sh.getRange(row, 1, 1, 5).setValues([[name, code, STATUS_PENDING, '', 0]]);
+  sh.getRange(row, 7).setValue(phone);
+  setOnlineFormula(sh, row);
+  notifyAdmin(name, phone, code);
+
+  return json({ ok: true, pending: true, code: code, name: name });
+}
+
+// ---------------- أوامر المدير ----------------
+
+/** كل المستخدمين بحالاتهم وأكوادهم — تُعرض في صفحة /admin */
+function adminList() {
+  var sh = getUsersSheet();
+  var last = sh.getLastRow();
+  var out = [];
+  if (last >= 2) {
+    var rows = sh.getRange(2, 1, last - 1, 8).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      var name = String(rows[i][0] || '').trim();
+      var code = String(rows[i][1] || '').trim();
+      if (!name && !code) continue;
+      var seen = rows[i][3];
+      out.push({
+        name: name,
+        code: code,
+        status: String(rows[i][2] || '').trim() || STATUS_ACTIVE,
+        lastSeen: (seen instanceof Date) ? Utilities.formatDate(seen, 'Africa/Cairo', 'yyyy-MM-dd HH:mm') : '',
+        online: (seen instanceof Date) && (new Date().getTime() - seen.getTime()) / 60000 <= ONLINE_WINDOW_MIN,
+        records: Number(rows[i][4]) || 0,
+        phone: String(rows[i][6] || '').trim(),
+        role: String(rows[i][7] || '').trim() || ROLE_ENG
+      });
+    }
+  }
+  return json({ ok: true, users: out, sheetUrl: book().getUrl() });
+}
+
+/** إنشاء حساب مهندس جديد مفعَّل مباشرة */
+function adminCreate(payload) {
+  var name = String(payload.name || '').trim();
+  var phone = String(payload.phone || '').trim();
+  if (name.length < 3) return json({ ok: false, error: 'اكتب الاسم كاملاً' });
+
+  var sh = getUsersSheet();
+  var code = makeCode(2);
+  var row = Math.max(sh.getLastRow(), 1) + 1;
+  sh.getRange(row, 1, 1, 5).setValues([[name, code, STATUS_ACTIVE, '', 0]]);
+  sh.getRange(row, 7).setValue(phone);
+  sh.getRange(row, 8).setValue(ROLE_ENG);
+  setOnlineFormula(sh, row);
+
+  return json({ ok: true, name: name, code: code, phone: phone });
+}
+
+/** إيقاف مهندس أو تفعيله أو الموافقة على طلبه */
+function adminStatus(payload) {
+  var target = normCode(payload.target);
+  var status = String(payload.status || '').trim();
+  if (!target) return json({ ok: false, error: 'لم يُحدَّد المستخدم' });
+  if (status !== STATUS_ACTIVE && status !== STATUS_OFF && status !== STATUS_PENDING) {
+    return json({ ok: false, error: 'حالة غير معروفة' });
+  }
+
+  var u = findUser(target);
+  if (!u) return json({ ok: false, error: 'المستخدم غير موجود' });
+  if (u.isAdmin && status !== STATUS_ACTIVE) {
+    return json({ ok: false, error: 'لا يمكن إيقاف حساب المدير' });
+  }
+
+  u.sheet.getRange(u.row, 3).setValue(status);
+  return json({ ok: true, name: u.name, status: status });
+}
+
+/** تنبيه المسؤول بالبريد عند ورود طلب جديد */
+function notifyAdmin(name, phone, code) {
+  try {
+    var to = NOTIFY_EMAIL || Session.getEffectiveUser().getEmail();
+    if (!to) return;
+    var NL = String.fromCharCode(10);
+    var body = [
+      'الاسم: ' + name,
+      'الهاتف: ' + (phone || '-'),
+      'الرمز المبدئي: ' + code,
+      '',
+      'للموافقة: افتح الجدول، تبويب «' + USERS_SHEET + '»، وحوّل الحالة إلى «' + STATUS_ACTIVE + '».',
+      book().getUrl()
+    ].join(NL);
+    MailApp.sendEmail(to, 'طلب صلاحية جديد — حصر أصول الطرق', body);
+  } catch (e) {}
+}
+
+function json(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------- الصلاحيات ----------------
+
+function getUsersSheet() {
+  var ss = book();
+  var sh = ss.getSheetByName(USERS_SHEET);
+  if (!sh) sh = ss.insertSheet(USERS_SHEET);
+  if (sh.getLastRow() === 0) initUsersSheet(sh);
+  return sh;
+}
+
+function initUsersSheet(sh) {
+  sh.setRightToLeft(true);
+  sh.getRange(1, 1, 1, USER_HEADERS.length)
+    .setValues([USER_HEADERS])
+    .setFontWeight('bold')
+    .setBackground('#1a1f71')
+    .setFontColor('#ffffff')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
+  sh.setFrozenRows(1);
+  sh.setRowHeight(1, 46);
+  var widths = [190, 160, 110, 150, 120, 120, 130, 100];
+  for (var i = 0; i < widths.length; i++) sh.setColumnWidth(i + 1, widths[i]);
+
+  // عمودا الاسم والرمز نصّ عادي
+  sh.getRange(2, 1, sh.getMaxRows() - 1, 2).setNumberFormat('@');
+
+  // قائمة منسدلة لعمود الحالة حتى لا يُكتب خطأً
+  var rule = SpreadsheetApp.newDataValidation()
+    .requireValueInList([STATUS_ACTIVE, STATUS_PENDING, STATUS_OFF], true)
+    .setAllowInvalid(false)
+    .build();
+  sh.getRange(2, 3, sh.getMaxRows() - 1, 1).setDataValidation(rule);
+
+  var range = sh.getRange(2, 3, sh.getMaxRows() - 1, 1);
+  sh.setConditionalFormatRules([
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(STATUS_ACTIVE)
+      .setBackground('#dcfce7').setFontColor('#166534').setRanges([range]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(STATUS_PENDING)
+      .setBackground('#fef9c3').setFontColor('#854d0e').setRanges([range]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(STATUS_OFF)
+      .setBackground('#fee2e2').setFontColor('#991b1b').setRanges([range]).build()
+  ]);
+}
+
+/**
+ * توحيد شكل الرمز قبل المقارنة.
+ *
+ * بدون هذا يفشل الدخول من هاتف آخر لأسباب لا ذنب للمهندس فيها:
+ * الكيبورد العربي يكتب ٧ بدل 7، وiOS يحوّل الشرطة - إلى شرطة طويلة –،
+ * واللصق يجرّ مسافة أو محرفاً خفياً معه. فنُسقط كل ما ليس حرفاً أو رقماً
+ * لاتينياً من الطرفين: المكتوب في الهاتف والمخزّن في الجدول.
+ */
+function normCode(v) {
+  if (v === null || v === undefined) return '';
+  return String(v)
+    .replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+    .replace(/[۰-۹]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); })
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+/** يبحث عن الرمز ويعيد بياناته، أو null إذا لم يوجد */
+function findUser(code) {
+  var want = normCode(code);
+  if (!want) return null;
+  var sh = getUsersSheet();
+  var last = sh.getLastRow();
+  if (last < 2) return null;
+
+  var rows = sh.getRange(2, 1, last - 1, 8).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (normCode(rows[i][1]) !== want) continue;
+    var status = String(rows[i][2] || '').trim();
+    return {
+      row: i + 2,
+      name: String(rows[i][0] || '').trim() || 'بدون اسم',
+      status: status,
+      pending: status === STATUS_PENDING,
+      active: status === STATUS_ACTIVE,
+      isAdmin: String(rows[i][7] || '').trim() === ROLE_ADMIN,
+      sheet: sh
+    };
+  }
+  return null;
+}
+
+/** يسجّل آخر دخول ويزيد عدّاد السجلات */
+function touchUser(user, addRecords) {
+  try {
+    user.sheet.getRange(user.row, 4).setValue(new Date()).setNumberFormat('yyyy-mm-dd hh:mm');
+    setOnlineFormula(user.sheet, user.row);
+    if (addRecords) {
+      var cur = Number(user.sheet.getRange(user.row, 5).getValue()) || 0;
+      user.sheet.getRange(user.row, 5).setValue(cur + addRecords);
+    }
+  } catch (e) {}
+}
+
+/**
+ * صيغة تحسب حالة الاتصال من «آخر ظهور».
+ * اخترناها صيغة لا قيمة يكتبها السيرفر، لأن السيرفر لا يعرف متى
+ * يُغلق المهندس التطبيق — فلن تتحول الحالة إلى «غير متصل» أبداً.
+ * الصيغة تحسب الفرق الزمني بنفسها فتصدق في الحالتين.
+ */
+function setOnlineFormula(sh, row) {
+  try {
+    sh.getRange(row, 6).setFormula(
+      '=IF($D' + row + '="","",IF((NOW()-$D' + row + ')*1440<=' + ONLINE_WINDOW_MIN +
+      ',"✅ متصل","⚫ غير متصل"))'
+    );
+  } catch (e) {}
+}
+
+/** رمز من ٨ خانات بدون الحروف والأرقام المتشابهة (0/O و 1/I) */
+function makeCode(groups) {
+  var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  var n = (groups || 2) * 4;
+  var out = '';
+  for (var i = 0; i < n; i++) {
+    out += abc.charAt(Math.floor(Math.random() * abc.length));
+    if (i % 4 === 3 && i !== n - 1) out += '-';
+  }
+  return out;
+}
+
+// ---------------- جدول السجلات ----------------
+
+function getSheet() {
+  var ss = book();
+  var sheet = ss.getSheetByName(SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(SHEET_NAME);
+  if (sheet.getLastRow() === 0) initSheet(sheet);
+  return sheet;
+}
+
+function initSheet(sheet) {
+  applySheetLayout(sheet);
+}
+
+/**
+ * يكتب عناوين تبويب السجلات وتنسيقه.
+ *
+ * مفصولة عن initSheet عن قصد: initSheet لا تُستدعى إلا والتبويب فارغ تماماً،
+ * فلو تغيّرت الأعمدة بعد أن صار في الجدول صفوف لظلّت العناوين القديمة مكانها
+ * إلى الأبد. setup تستدعي هذه مباشرة فتُحدِّث جدولاً قائماً.
+ */
+function applySheetLayout(sheet) {
+  var ss = sheet.getParent();
+  ss.setSpreadsheetTimeZone('Africa/Cairo');
+  sheet.setRightToLeft(true);
+
+  sheet.getRange(1, 1, 1, HEADERS.length)
+    .setValues([HEADERS])
+    .setFontWeight('bold')
+    .setBackground('#1a1f71')
+    .setFontColor('#ffffff')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
+
+  sheet.setFrozenRows(1);
+  sheet.setRowHeight(1, 46);
+
+  for (var i = 0; i < COL_WIDTHS.length; i++) sheet.setColumnWidth(i + 1, COL_WIDTHS[i]);
+
+  // مهم للأمان: تثبيت الأعمدة النصية كنصّ.
+  // لولا ذلك لَتحوّلت ملاحظة تبدأ بعلامة = إلى معادلة تُنفَّذ.
+  for (var c = 0; c < TEXT_COLS.length; c++) {
+    sheet.getRange(2, TEXT_COLS[c], sheet.getMaxRows() - 1, 1).setNumberFormat('@');
+  }
+
+  var condRange = sheet.getRange(2, COL_COND, sheet.getMaxRows() - 1, 1);
+  sheet.setConditionalFormatRules([
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('سليم')
+      .setBackground('#dcfce7').setFontColor('#166534').setRanges([condRange]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('عيب ثانوي')
+      .setBackground('#ffedd5').setFontColor('#9a3412').setRanges([condRange]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('عيب رئيسي')
+      .setBackground('#fee2e2').setFontColor('#991b1b').setRanges([condRange]).build()
+  ]);
+}
+
+function findRecordRow(sheet, recordId) {
+  var last = sheet.getLastRow();
+  if (last < 2) return 0;
+  var ids = sheet.getRange(2, COL_RECID, last - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(recordId)) return i + 2;
+  }
+  return 0;
+}
+
+/** رابط داخل خانة بدون صيغة HYPERLINK.
+ *  السبب: فاصل وسائط الصيغة يتغيّر حسب لغة الحساب،
+ *  كما أن RichText ينزل في ملف Excel كرابط حقيقي. */
+function setLink(range, text, url) {
+  range.setRichTextValue(
+    SpreadsheetApp.newRichTextValue().setText(text).setLinkUrl(url).build()
+  );
+}
+
+// ---------------- كتابة السجل ----------------
+
+function writeRecord(sheet, row, rec, photo, engineer) {
+  var when = rec.capturedAt ? new Date(rec.capturedAt) : new Date();
+  if (isNaN(when.getTime())) when = new Date();
+
+  // يقبل kmFrom/kmTo، ويقبل km وحدها من نسخة تطبيق أقدم ما زالت في طابور هاتف
+  var kmFrom = (rec.kmFrom === '' || rec.kmFrom == null) ? rec.km : rec.kmFrom;
+  var kmTo = (rec.kmTo === '' || rec.kmTo == null) ? kmFrom : rec.kmTo;
+
+  sheet.getRange(row, 1, 1, 11).setValues([[
+    row - 1,
+    when,
+    engineer || '',
+    rec.roadNo || '',
+    rec.assetType || '',
+    (kmFrom === '' || kmFrom == null) ? '' : Number(kmFrom),
+    (kmTo === '' || kmTo == null) ? '' : Number(kmTo),
+    rec.condition || '',
+    rec.notes || '',
+    rec.lat === '' ? '' : Number(rec.lat),
+    rec.lng === '' ? '' : Number(rec.lng)
+  ]]);
+
+  sheet.getRange(row, 2).setNumberFormat('yyyy-mm-dd hh:mm');
+  sheet.getRange(row, 6, 1, 2).setNumberFormat('0.000');
+  sheet.getRange(row, 10, 1, 2).setNumberFormat('0.000000');
+  sheet.getRange(row, 9).setWrap(true);
+  sheet.getRange(row, COL_RECID).setValue(rec.recordId);
+  sheet.getRange(row, 1, 1, HEADERS.length).setVerticalAlignment('middle');
+
+  if (isFinite(rec.lat) && isFinite(rec.lng) && rec.lat !== '' && rec.lng !== '') {
+    var mapUrl = 'https://www.google.com/maps?q=' + rec.lat + ',' + rec.lng;
+    setLink(sheet.getRange(row, COL_MAP), 'افتح الخريطة', mapUrl);
+  }
+
+  if (photo && photo.base64) attachPhoto(sheet, row, rec, photo);
+}
+
+// ---------------- الصورة ----------------
+
+/** عرض الصورة داخل الخلية (نترك هامشاً صغيراً على الجانبين) */
+function photoInnerWidth() {
+  return PHOTO_COL_WIDTH - 8;
+}
+
+/**
+ * ارتفاع الصف المناسب للصورة.
+ * نثبّت العرض ونشتق الارتفاع من نسبة الصورة، محصوراً بحدّين حتى لا يصير
+ * الصف شاشة كاملة ولا شريطاً رفيعاً. وإن لم يصل المقاس (تطبيق أقدم) رجعنا
+ * إلى الارتفاع الثابت القديم.
+ */
+function photoRowHeight(rec) {
+  var w = Number(rec && rec.photoW) || 0;
+  var h = Number(rec && rec.photoH) || 0;
+  if (w <= 0 || h <= 0) return PHOTO_DISPLAY_HEIGHT + 12;
+
+  var height = Math.round(photoInnerWidth() * (h / w));
+  return Math.max(PHOTO_MIN_ROW_H, Math.min(PHOTO_MAX_ROW_H, height)) + 8;
+}
+
+function attachPhoto(sheet, row, rec, photo) {
+  var bytes = Utilities.base64Decode(photo.base64);
+  var blob = Utilities.newBlob(bytes, photo.mimeType || 'image/jpeg', buildPhotoName(rec, photo));
+
+  // (1) الأصل بدقته الكاملة في Drive، مرتَّباً في مجلد لكل طريق
+  var folder = getFolder(PHOTO_FOLDER, DriveApp.getRootFolder());
+  var roadFolder = getFolder('طريق ' + (rec.roadNo || 'غير محدد'), folder);
+  var file = roadFolder.createFile(blob);
+
+  if (PHOTO_IN_CELL || MAKE_PHOTOS_LINK_SHARED) {
+    // الصورة داخل الخلية تحتاج رابطاً يستطيع Google الوصول إليه،
+    // فالمشاركة شرط لها لا اختيار.
+    try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  }
+
+  setLink(sheet.getRange(row, COL_LINK), 'افتح الصورة الأصلية', file.getUrl());
+
+  // ارتفاع الصف من نسبة الصورة نفسها، فتملأ الخلية عرضاً وطولاً
+  sheet.setRowHeight(row, photoRowHeight(rec));
+
+  /* عمود واحد للصورة.
+     نجرّب أولاً الصورة التي تملأ الخلية: أوضح شكل وتتحرك مع الفرز والتصفية.
+     فإن تعذّرت (لم تُفتح المشاركة مثلاً) وضعنا صورة عائمة في الخانة نفسها —
+     تُبنى من البايتات مباشرة فلا تحتاج مشاركة ولا إنترنت.
+
+     ملاحظة: خلية فيها صورة لا تقبل أن تكون رابطاً في الوقت نفسه — هذا قيد في
+     Google Sheets. لذلك يقع رابط الأصل في العمود المجاور مباشرة. */
+  var done = false;
+
+  if (PHOTO_IN_CELL) {
+    try {
+      sheet.getRange(row, COL_PHOTO).setValue(
+        SpreadsheetApp.newCellImage()
+          .setSourceUrl('https://lh3.googleusercontent.com/d/' + file.getId())
+          .setAltTextTitle(buildPhotoName(rec, photo))
+          .setAltTextDescription('افتح الصورة الأصلية من العمود المجاور')
+          .build()
+      );
+      done = true;
+    } catch (e) {}
+  }
+
+  if (!done) {
+    try {
+      fitImage(sheet.insertImage(blob, COL_PHOTO, row));
+      done = true;
+    } catch (err) {}
+  }
+
+  if (!done) {
+    sheet.getRange(row, COL_PHOTO)
+      .setValue('افتح الرابط المجاور ←')
+      .setFontColor('#9a3412')
+      .setWrap(true);
+  }
+}
+
+/** ضبط مقاس العرض داخل خانة الصورة مع الحفاظ على النِّسب */
+function fitImage(img) {
+  var iw = img.getInherentWidth(), ih = img.getInherentHeight();
+  if (!iw || !ih) return;
+
+  // تملأ عرض العمود، والارتفاع يتبع النسبة — بنفس الحدّ الأقصى للصف
+  var w = photoInnerWidth();
+  var h = Math.round(w * (ih / iw));
+  if (h > PHOTO_MAX_ROW_H) {
+    h = PHOTO_MAX_ROW_H;
+    w = Math.round(h * (iw / ih));
+  }
+  img.setWidth(w);
+  img.setHeight(h);
+}
+
+/** اسم واضح للملف: الطريق والكيلومتر والنوع والوقت */
+function buildPhotoName(rec, photo) {
+  var ext = (photo.mimeType === 'image/png') ? 'png' : 'jpg';
+  var stamp = Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyyMMdd-HHmmss');
+  var km = (rec.km === '' || rec.km == null) ? '' : rec.km;
+  return ['طريق' + (rec.roadNo || ''), 'كم' + km, (rec.assetType || 'أصل'), stamp]
+    .join('_').replace(/[\\/:*?"<>|]/g, '-') + '.' + ext;
+}
+
+function getFolder(name, parent) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+// ---------------- أدوات تُشغَّل من الجدول ----------------
+
+/** قائمة تظهر في شريط الجدول */
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('حصر الأصول')
+    .addItem('توليد رموز للمستخدمين الجدد', 'fillMissingCodes')
+    .addItem('عرض رموز الدخول', 'showCodes')
+    .addItem('تجهيز الجداول', 'setup')
+    .addToUi();
+}
+
+/**
+ * اكتب اسم المهندس في تبويب «المستخدمون» ثم شغّل هذا الأمر:
+ * يولّد رمزاً لكل اسم بلا رمز، ويجعل حالته «مفعّل».
+ */
+function fillMissingCodes() {
+  var sh = getUsersSheet();
+  var last = sh.getLastRow();
+  var added = [];
+
+  for (var r = 2; r <= Math.max(last, 2); r++) {
+    var name = String(sh.getRange(r, 1).getValue() || '').trim();
+    var code = String(sh.getRange(r, 2).getValue() || '').trim();
+    if (!name) continue;
+    if (!code) {
+      code = makeCode();
+      sh.getRange(r, 2).setValue(code);
+      added.push(name + '  ←  ' + code);
+    }
+    if (!String(sh.getRange(r, 3).getValue() || '').trim()) {
+      sh.getRange(r, 3).setValue(STATUS_ACTIVE);
+    }
+    setOnlineFormula(sh, r);
+  }
+
+  var msg = added.length
+    ? 'رموز جديدة:\n\n' + added.join('\n') + '\n\nسلّم كل مهندس رمزه.'
+    : 'لا يوجد اسم بلا رمز. أضف الاسم في العمود الأول ثم أعد التشغيل.';
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { Logger.log(msg); }
+}
+
+/**
+ * شغّل هذه الدالة مرة واحدة من المحرّر (Run) لتجهيز التبويبين
+ * والموافقة على الأذونات، وستحصل على أول رمز دخول باسمك.
+ */
+function setup() {
+  var sheet = getSheet();
+  var users = getUsersSheet();
+
+  // ترقية تبويب السجلات: تُكتب العناوين والتنسيق حتى لو كان فيه صفوف بالفعل
+  applySheetLayout(sheet);
+  var oldRows = Math.max(0, sheet.getLastRow() - 1);
+  if (oldRows > 0) {
+    Logger.log('تنبيه: في التبويب ' + oldRows + ' صفاً سُجّلت بترتيب أعمدة قديم. ' +
+               'امسحها (من الصف 2 إلى أسفل) حتى لا تختلط بالأعمدة الجديدة.');
+  }
+
+  // ترقية أي جدول أُنشئ بنسخة أقدم: تصحيح العناوين وكتابة صيغ الاتصال
+  users.getRange(1, 1, 1, USER_HEADERS.length)
+    .setValues([USER_HEADERS])
+    .setFontWeight('bold').setBackground('#1a1f71').setFontColor('#ffffff')
+    .setVerticalAlignment('middle').setWrap(true);
+  users.setColumnWidth(6, 120);
+
+  if (users.getLastRow() < 2) {
+    var code = makeCode(3);                    // رمز المدير أطول: يفتح صفحة الإدارة
+    users.getRange(2, 1, 1, 5).setValues([['المدير', code, STATUS_ACTIVE, '', 0]]);
+    users.getRange(2, 8).setValue(ROLE_ADMIN);
+    Logger.log('رمز دخول المدير: ' + code);
+  }
+
+  // قائمة الأدوار
+  users.getRange(2, 8, users.getMaxRows() - 1, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation()
+      .requireValueInList([ROLE_ADMIN, ROLE_ENG], true).setAllowInvalid(false).build()
+  );
+
+  // أول صف هو المدير إن لم يُحدَّد دوره — وإلا لن يفتح أحد صفحة الإدارة
+  if (!String(users.getRange(2, 8).getValue() || '').trim()) {
+    users.getRange(2, 8).setValue(ROLE_ADMIN);
+  }
+
+  for (var r = 2; r <= users.getLastRow(); r++) {
+    if (!String(users.getRange(r, 1).getValue() || '').trim()) continue;
+    // المطابقة صارت صارمة: حالة فارغة تعني منعاً، فنملأها بالقديم «مفعّل»
+    if (!String(users.getRange(r, 3).getValue() || '').trim()) {
+      users.getRange(r, 3).setValue(STATUS_ACTIVE);
+    }
+    if (!String(users.getRange(r, 8).getValue() || '').trim()) {
+      users.getRange(r, 8).setValue(ROLE_ENG);
+    }
+    setOnlineFormula(users, r);
+  }
+
+  Logger.log('صفحة الإدارة: أضف /admin إلى رابط الموقع.');
+
+  var folder = getFolder(PHOTO_FOLDER, DriveApp.getRootFolder());
+  Logger.log('تبويب السجلات: ' + sheet.getName());
+  Logger.log('تبويب الصلاحيات: ' + users.getName());
+  Logger.log('مجلد الصور: ' + folder.getUrl());
+  Logger.log('رمز الدخول موجود في تبويب «' + USERS_SHEET + '».');
+}
+
+/**
+ * يعرض كل الرموز وأصحابها وحالاتهم.
+ * شغّلها من المحرّر (Run) في أي وقت — لا تحتاج إعادة نشر.
+ */
+function showCodes() {
+  var sh = getUsersSheet();
+  var last = sh.getLastRow();
+  if (last < 2) {
+    var m = 'لا يوجد أي مستخدم بعد.\n\nاكتب اسماً في العمود الأول بتبويب «' +
+            USERS_SHEET + '» ثم شغّل fillMissingCodes،\nأو شغّل setup للحصول على أول رمز.';
+    try { SpreadsheetApp.getUi().alert(m); } catch (e) {}
+    Logger.log(m);
+    return;
+  }
+
+  var rows = sh.getRange(2, 1, last - 1, 3).getValues();
+  var lines = [];
+  for (var i = 0; i < rows.length; i++) {
+    var name = String(rows[i][0] || '').trim();
+    var code = String(rows[i][1] || '').trim();
+    if (!name && !code) continue;
+    var status = String(rows[i][2] || '').trim() || STATUS_ACTIVE;
+    lines.push('[' + status + '] ' + (name || 'بدون اسم') + '   ←   ' + (code || 'بلا رمز'));
+  }
+
+  var msg = 'رموز الدخول:\n\n' + lines.join('\n');
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
+  Logger.log(msg);
+}

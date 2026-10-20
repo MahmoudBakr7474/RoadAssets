@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>حصر أصول الطرق</title>
+
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1f71">
+
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="حصر الأصول">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+
+<body class="locked">
+
+<!-- ============ بوابة الدخول ============ -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <img class="gate-logo" src="icons/icon-192.png" alt="">
+    <h1 class="gate-app" data-i18n="appName"></h1>
+    <!-- 1) إدخال الرمز -->
+    <div id="viewCode">
+      <h2 class="gate-title" data-i18n="gateTitle"></h2>
+      <p class="gate-hint" data-i18n="gateHint"></p>
+
+      <input id="gateCode" class="input gate-input" type="text" dir="ltr"
+             autocomplete="off" autocorrect="off" spellcheck="false"
+             autocapitalize="characters" enterkeyhint="go" maxlength="20">
+
+      <button type="button" id="gateBtn" class="btn btn-save" data-i18n="gateBtn"></button>
+      <p id="gateErr" class="err gate-err"></p>
+      <button type="button" id="toRequest" class="btn-link gate-link" data-i18n="gateNoCode"></button>
+    </div>
+
+    <!-- 2) طلب صلاحية من المسؤول -->
+    <div id="viewRequest" class="is-hidden">
+      <h2 class="gate-title" data-i18n="reqTitle"></h2>
+      <p class="gate-hint" data-i18n="reqHint"></p>
+
+      <input id="reqName" class="input gate-field" type="text"
+             autocomplete="name" enterkeyhint="next" data-i18n-ph="reqNamePh">
+      <input id="reqPhone" class="input gate-field" type="tel" inputmode="tel" dir="ltr"
+             autocomplete="tel" enterkeyhint="go" data-i18n-ph="reqPhonePh">
+
+      <button type="button" id="reqBtn" class="btn btn-save" data-i18n="reqSend"></button>
+      <p id="reqErr" class="err gate-err"></p>
+      <button type="button" id="toCode" class="btn-link gate-link" data-i18n="gateHaveCode"></button>
+    </div>
+
+    <!-- 3) في انتظار موافقة المسؤول -->
+    <div id="viewPending" class="is-hidden">
+      <div class="pend-icon" aria-hidden="true">⏳</div>
+      <h2 class="gate-title" data-i18n="pendTitle"></h2>
+      <p class="gate-hint" data-i18n="pendHint"></p>
+      <p class="pend-code" id="pendCode"></p>
+
+      <button type="button" id="pendBtn" class="btn btn-save" data-i18n="pendCheck"></button>
+      <p id="pendErr" class="err gate-err"></p>
+      <button type="button" id="toCode2" class="btn-link gate-link" data-i18n="gateHaveCode"></button>
+    </div>
+
+    <button type="button" id="gateLang" class="lang-btn gate-lang"></button>
+  </div>
+</div>
+
+<!-- ============ التطبيق ============ -->
+<header class="topbar">
+  <div class="topbar-title">
+    <span class="logo" aria-hidden="true">🛣️</span>
+    <span data-i18n="appName"></span>
+  </div>
+  <div class="topbar-actions">
+    <button type="button" id="queueChip" class="queue-chip is-hidden"></button>
+    <button type="button" id="langBtn" class="lang-btn"></button>
+    <button type="button" id="logoutBtn" class="lang-btn lang-btn-out" data-i18n="logoutBtn"></button>
+  </div>
+</header>
+
+<main>
+  <p id="serverWarn" class="server-warn is-hidden" role="alert"></p>
+  <p class="whoami" id="whoami"></p>
+
+  <form id="assetForm" novalidate>
+
+    <section class="card">
+      <label class="field-label" for="roadNo">
+        <span data-i18n="roadNo"></span> <span class="req">*</span>
+        <span class="hint" id="roadSticky"></span>
+      </label>
+      <input id="roadNo" name="roadNo" type="text" class="input" autocomplete="off"
+             enterkeyhint="next" data-i18n-ph="roadNoPh" required>
+      <p class="err" id="err-roadNo"></p>
+    </section>
+
+    <section class="card">
+      <span class="field-label"><span data-i18n="assetType"></span> <span class="req">*</span></span>
+      <div class="chips" id="assetTypes" role="radiogroup"></div>
+      <input id="assetTypeOther" type="text" class="input is-hidden" data-i18n-ph="assetOtherPh">
+      <p class="err" id="err-assetType"></p>
+    </section>
+
+    <section class="card">
+      <span class="field-label"><span data-i18n="km"></span> <span class="req">*</span></span>
+      <div class="km-pair">
+        <label class="km-one">
+          <span class="km-tag" data-i18n="kmFrom"></span>
+          <input id="kmFrom" name="kmFrom" type="text" class="input num" inputmode="decimal" dir="ltr"
+                 autocomplete="off" enterkeyhint="next" data-i18n-ph="kmPh" required>
+        </label>
+        <span class="km-arrow" aria-hidden="true">←</span>
+        <label class="km-one">
+          <span class="km-tag" data-i18n="kmTo"></span>
+          <input id="kmTo" name="kmTo" type="text" class="input num" inputmode="decimal" dir="ltr"
+                 autocomplete="off" enterkeyhint="done" data-i18n-ph="kmPh" required>
+        </label>
+        <span class="unit" data-i18n="kmUnit"></span>
+      </div>
+      <p class="err" id="err-km"></p>
+    </section>
+
+    <section class="card">
+      <span class="field-label"><span data-i18n="location"></span> <span class="req">*</span></span>
+      <button type="button" id="gpsBtn" class="btn btn-gps">
+        <span class="gps-icon" aria-hidden="true">📍</span>
+        <span id="gpsBtnText"></span>
+      </button>
+      <p class="gps-status" id="gpsStatus"></p>
+      <div class="coord-row">
+        <label class="coord">
+          <span data-i18n="lat"></span>
+          <input id="lat" type="text" class="input num" inputmode="decimal" dir="ltr" placeholder="30.044420">
+        </label>
+        <label class="coord">
+          <span data-i18n="lng"></span>
+          <input id="lng" type="text" class="input num" inputmode="decimal" dir="ltr" placeholder="31.235712">
+        </label>
+      </div>
+      <p class="err" id="err-loc"></p>
+    </section>
+
+    <section class="card">
+      <span class="field-label"><span data-i18n="condition"></span> <span class="req">*</span></span>
+      <div class="chips chips-cond" id="conditions" role="radiogroup"></div>
+      <label class="field-label mt" for="notes" data-i18n="notes"></label>
+      <textarea id="notes" class="input textarea" rows="3" data-i18n-ph="notesPh"></textarea>
+      <p class="err" id="err-condition"></p>
+    </section>
+
+    <section class="card">
+      <span class="field-label"><span data-i18n="photo"></span> <span class="req">*</span></span>
+      <div class="photo-actions">
+        <button type="button" class="btn btn-photo" id="cameraBtn">
+          <span aria-hidden="true">📷</span> <span data-i18n="photoCamera"></span>
+        </button>
+        <button type="button" class="btn btn-photo btn-ghost" id="galleryBtn">
+          <span aria-hidden="true">🖼️</span> <span data-i18n="photoGallery"></span>
+        </button>
+      </div>
+      <input id="photoCamera" type="file" accept="image/*" capture="environment" class="visually-hidden">
+      <input id="photoGallery" type="file" accept="image/*" class="visually-hidden">
+      <div id="photoPreview" class="photo-preview is-hidden">
+        <img id="photoImg" alt="">
+        <div class="photo-meta">
+          <span id="photoInfo"></span>
+          <button type="button" id="photoRemove" class="btn-link" data-i18n="photoRemove"></button>
+        </div>
+      </div>
+      <p class="err" id="err-photo"></p>
+    </section>
+
+    <div class="spacer"></div>
+  </form>
+</main>
+
+<div class="submitbar">
+  <button type="submit" form="assetForm" id="saveBtn" class="btn btn-save" data-i18n="save"></button>
+  <p class="counter" id="counter"></p>
+</div>
+
+<!-- ======== السجلات المنتظرة ======== -->
+<div id="pendSheet" class="sheet is-hidden" role="dialog" aria-modal="true">
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <h2 class="sheet-title" data-i18n="pendTitleList"></h2>
+      <button type="button" id="pendCloseBtn" class="sheet-x" aria-label="إغلاق">✕</button>
+    </div>
+    <p class="sheet-intro" data-i18n="pendIntro"></p>
+    <div id="pendList" class="pend-list"></div>
+    <div class="sheet-foot">
+      <button type="button" id="pendAllBtn" class="btn btn-save" data-i18n="pendSendAll"></button>
+    </div>
+  </div>
+</div>
+
+<!-- ======== تأكيد تسجيل الخروج ======== -->
+<div id="confirmBox" class="sheet confirm is-hidden" role="dialog" aria-modal="true">
+  <div class="confirm-card">
+    <div class="confirm-icon" aria-hidden="true">🚪</div>
+    <h2 class="confirm-title" data-i18n="logoutTitle"></h2>
+    <p class="confirm-text" data-i18n="logoutAsk"></p>
+    <p class="confirm-note is-hidden" id="confirmNote"></p>
+    <div class="confirm-actions">
+      <button type="button" id="confirmNo" class="btn btn-quiet" data-i18n="no"></button>
+      <button type="button" id="confirmYes" class="btn btn-danger" data-i18n="yes"></button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="lang.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

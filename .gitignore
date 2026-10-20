@@ -1,0 +1,21 @@
+# الإعدادات الحيّة: فيها رابط الخادم. لا تدخل المستودع.
+# انسخ web/config.example.js إلى web/config.js واملأه.
+web/config.js
+
+# حزمة الرفع — تُبنى من web/ عند الحاجة
+netlify-upload.zip
+
+# مخرجات الاختبارات
+tools/gas-test/test-bridge.jpg
+tools/gas-test/*.png
+tools/gas-test/*.jpg
+
+# صور ولقطات متناثرة في الجذر
+/*.jpeg
+/*.jpg
+/*.png
+
+# ويندوز
+Thumbs.db
+desktop.ini
+*.lnk
