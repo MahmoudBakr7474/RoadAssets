@@ -165,27 +165,49 @@ ok(colOf('معرّف السجل') === HDR.length, 'معرّف السجل آخر 
 ok(String(recs.getRange(r.row, HDR.length).getValue()) === rec.recordId, 'ومعاه المعرّف فعلاً');
 
 console.log('');
-console.log('=== 6ب) مقاس الصورة يتبع نسبتها ===');
-const rowH = f => vm.runInContext('photoRowHeight', ctx)(f);
-const W = vm.runInContext('PHOTO_COL_WIDTH', ctx) - 8;
-const MAXH = vm.runInContext('PHOTO_MAX_ROW_H', ctx);
-const MINH = vm.runInContext('PHOTO_MIN_ROW_H', ctx);
+console.log('=== 6ب) مقاس خانة الصورة ===');
+const COLW = vm.runInContext('PHOTO_COL_WIDTH', ctx);
+const ROWH = vm.runInContext('PHOTO_ROW_HEIGHT', ctx);
+const innerW = vm.runInContext('photoInnerWidth', ctx)();
+const innerH = vm.runInContext('photoInnerHeight', ctx)();
 
-const portrait = rowH({ photoW: 3024, photoH: 4032 });
-const landscape = rowH({ photoW: 4032, photoH: 3024 });
-const noSize = rowH({});
-ok(portrait > landscape, 'الطولية صفها أعلى من العرضية', portrait + ' مقابل ' + landscape);
-ok(Math.abs((landscape - 8) - Math.round(W * 3024 / 4032)) <= 1, 'العرضية بالنسبة الصحيحة',
-   (landscape - 8) + 'px لعرض ' + W);
-ok(portrait - 8 <= MAXH, 'الطولية محصورة بالحد الأقصى', (portrait - 8) + ' <= ' + MAXH);
-ok(rowH({ photoW: 4000, photoH: 200 }) - 8 >= MINH, 'الشريط الرفيع عنده حد أدنى');
-ok(noSize === 252, 'سجل بلا مقاس يرجع للسلوك القديم', noSize + 'px');
+// الأرقام مختارة لتطابق Excel: عرض 17 حرفاً ≈ 124px، ارتفاع 60pt = 80px
+ok(COLW === 124, 'عرض العمود 124 بكسل (= 17 في Excel)', COLW + 'px');
+ok(ROWH === 80, 'ارتفاع الصف 80 بكسل (= 60 نقطة في Excel)', ROWH + 'px');
+
+// الصورة تدخل الخانة كاملةً بلا تشويه، طولية كانت أو عرضية
+const fit = (iw, ih) => {
+  let W = 0, H = 0;
+  vm.runInContext('fitImage', ctx)({
+    getInherentWidth: () => iw, getInherentHeight: () => ih,
+    setWidth: v => { W = v; }, setHeight: v => { H = v; },
+  });
+  return { W, H };
+};
+const port = fit(3024, 4032), land = fit(4032, 3024);
+ok(port.W <= innerW && port.H <= innerH, 'الطولية جوّه الخانة', port.W + '×' + port.H);
+ok(land.W <= innerW && land.H <= innerH, 'والعرضية كمان', land.W + '×' + land.H);
+ok(Math.abs(port.W / port.H - 3024 / 4032) < 0.02, 'ونسبة الطولية محفوظة');
+ok(Math.abs(land.W / land.H - 4032 / 3024) < 0.02, 'ونسبة العرضية محفوظة');
 
 // الصورة المرسلة فعلاً بمقاس
 const sized = Object.assign({}, rec, { recordId: 'test-sized', photoW: 3024, photoH: 4032 });
 const rs = post({ action: 'record', code: ENG, record: sized,
   photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
 ok(rs.ok === true, 'سجل بمقاس اتكتب', 'صف ' + rs.row);
+
+// والمقاس ده بيوصل للشيت فعلاً: ارتفاع الصف وعرض العمود
+ok(recs.rowHeights[rs.row] === ROWH, 'ارتفاع الصف اتظبط عند الكتابة',
+   recs.rowHeights[rs.row] + 'px');
+ok(recs.colWidths[colOf('صورة')] === COLW, 'وعرض عمود الصورة كذلك',
+   recs.colWidths[colOf('صورة')] + 'px');
+
+// صف قديم بارتفاع مختلف (من نسخة سابقة) applySheetLayout بتوحّده
+recs.rowHeights[2] = 416;
+vm.runInContext('applySheetLayout', ctx)(recs);
+ok(recs.rowHeights[2] === ROWH, 'والصفوف القديمة بتتوحّد على نفس المقاس',
+   recs.rowHeights[2] + 'px');
+ok(recs.rowHeights[1] === 46, 'وصف العناوين بيفضل 46', recs.rowHeights[1] + 'px');
 
 // نقطة واحدة: من = إلى
 const pt = Object.assign({}, rec, { recordId: 'test-2', kmFrom: 12.5, kmTo: 12.5, assetType: 'جسر' });

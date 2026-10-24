@@ -33,21 +33,20 @@ var PHOTO_FOLDER = 'صور أصول الطرق';
  * التطبيق يقرؤه عند الدخول، فإن وجد الخادم أقدم منه نبّه فوراً — بدل أن
  * تُكتب الحقول في أعمدة خاطئة بصمت كما حدث قبل.
  */
-var SERVER_VERSION = 6;
+var SERVER_VERSION = 7;
 
 /**
- * مقاس الصورة في الجدول.
+ * مقاس خانة الصورة — ثابت لكل الصفوف.
  *
- * العرض ثابت، والارتفاع يُحسب من نسبة الصورة نفسها فتملأ الخلية بدل أن
- * تتحشر في مستطيل ثابت وتترك فراغاً على الجانبين. صورة الهاتف طولية
- * (3024×4032) فتأخذ صفاً عالياً، والعرضية تأخذ صفاً منخفضاً.
+ * الأرقام مختارة لتطابق ما ضبطه المالك في Excel بعد التصدير:
+ *   عرض العمود 17 حرفاً  ≈ 124 بكسل   (17 × 7 + 5 بخط Calibri 11)
+ *   ارتفاع الصف 60 نقطة  =  80 بكسل   (60 × 96 ÷ 72)
  *
- * DISPLAY_HEIGHT تُستعمل فقط حين لا يرسل التطبيق مقاس الصورة (نسخة أقدم).
+ * جوجل شيت يقيس بالبكسل وExcel بالحروف والنقاط، ومن هنا التحويل.
+ * الصورة تُحفظ داخل هذا الإطار محافظةً على نسبتها.
  */
-var PHOTO_COL_WIDTH = 320;
-var PHOTO_MAX_ROW_H = 420;
-var PHOTO_MIN_ROW_H = 120;
-var PHOTO_DISPLAY_HEIGHT = 240;
+var PHOTO_COL_WIDTH = 124;
+var PHOTO_ROW_HEIGHT = 80;
 
 /**
  * صورة تملأ الخلية في عمود «الصورة»: أوضح شكل، وتتحرك مع الفرز والتصفية.
@@ -520,6 +519,10 @@ function applySheetLayout(sheet) {
 
   for (var i = 0; i < COL_WIDTHS.length; i++) sheet.setColumnWidth(i + 1, COL_WIDTHS[i]);
 
+  // توحيد ارتفاع الصفوف القائمة مع الجديد — وإلا بقيت صفوف قديمة بمقاس آخر
+  var dataRows = sheet.getLastRow() - 1;
+  if (dataRows > 0) sheet.setRowHeights(2, dataRows, PHOTO_ROW_HEIGHT);
+
   // مهم للأمان: تثبيت الأعمدة النصية كنصّ.
   // لولا ذلك لَتحوّلت ملاحظة تبدأ بعلامة = إلى معادلة تُنفَّذ.
   for (var c = 0; c < TEXT_COLS.length; c++) {
@@ -598,25 +601,9 @@ function writeRecord(sheet, row, rec, photo, engineer) {
 
 // ---------------- الصورة ----------------
 
-/** عرض الصورة داخل الخلية (نترك هامشاً صغيراً على الجانبين) */
-function photoInnerWidth() {
-  return PHOTO_COL_WIDTH - 8;
-}
-
-/**
- * ارتفاع الصف المناسب للصورة.
- * نثبّت العرض ونشتق الارتفاع من نسبة الصورة، محصوراً بحدّين حتى لا يصير
- * الصف شاشة كاملة ولا شريطاً رفيعاً. وإن لم يصل المقاس (تطبيق أقدم) رجعنا
- * إلى الارتفاع الثابت القديم.
- */
-function photoRowHeight(rec) {
-  var w = Number(rec && rec.photoW) || 0;
-  var h = Number(rec && rec.photoH) || 0;
-  if (w <= 0 || h <= 0) return PHOTO_DISPLAY_HEIGHT + 12;
-
-  var height = Math.round(photoInnerWidth() * (h / w));
-  return Math.max(PHOTO_MIN_ROW_H, Math.min(PHOTO_MAX_ROW_H, height)) + 8;
-}
+/** المساحة المتاحة للصورة داخل الخانة، بعد هامش بسيط */
+function photoInnerWidth()  { return PHOTO_COL_WIDTH - 6; }
+function photoInnerHeight() { return PHOTO_ROW_HEIGHT - 6; }
 
 function attachPhoto(sheet, row, rec, photo) {
   var bytes = Utilities.base64Decode(photo.base64);
@@ -636,7 +623,7 @@ function attachPhoto(sheet, row, rec, photo) {
   setLink(sheet.getRange(row, COL_LINK), 'افتح الصورة الأصلية', file.getUrl());
 
   // ارتفاع الصف من نسبة الصورة نفسها، فتملأ الخلية عرضاً وطولاً
-  sheet.setRowHeight(row, photoRowHeight(rec));
+  sheet.setRowHeight(row, PHOTO_ROW_HEIGHT);
 
   /* عمود واحد للصورة.
      نجرّب أولاً الصورة التي تملأ الخلية: أوضح شكل وتتحرك مع الفرز والتصفية.
@@ -675,20 +662,15 @@ function attachPhoto(sheet, row, rec, photo) {
   }
 }
 
-/** ضبط مقاس العرض داخل خانة الصورة مع الحفاظ على النِّسب */
+/** تدخل الصورة داخل الخانة كاملةً دون تشويه نسبتها */
 function fitImage(img) {
   var iw = img.getInherentWidth(), ih = img.getInherentHeight();
   if (!iw || !ih) return;
 
-  // تملأ عرض العمود، والارتفاع يتبع النسبة — بنفس الحدّ الأقصى للصف
-  var w = photoInnerWidth();
-  var h = Math.round(w * (ih / iw));
-  if (h > PHOTO_MAX_ROW_H) {
-    h = PHOTO_MAX_ROW_H;
-    w = Math.round(h * (iw / ih));
-  }
-  img.setWidth(w);
-  img.setHeight(h);
+  var scale = Math.min(photoInnerWidth() / iw, photoInnerHeight() / ih);
+  if (!(scale > 0) || !isFinite(scale)) return;
+  img.setWidth(Math.max(1, Math.round(iw * scale)));
+  img.setHeight(Math.max(1, Math.round(ih * scale)));
 }
 
 /** اسم واضح للملف: الطريق والكيلومتر والنوع والوقت */

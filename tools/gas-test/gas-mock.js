@@ -39,7 +39,7 @@ function makeEnv(log) {
   }
 
   class Sheet {
-    constructor(name, parent) { this.name = name; this.parent = parent; this.data = []; this.images = []; this.last = 0; }
+    constructor(name, parent) { this.name = name; this.parent = parent; this.data = []; this.images = []; this.last = 0; this.rowHeights = {}; this.colWidths = {}; }
     _touch(r) { if (r > this.last) this.last = r; }
     getName() { return this.name; }
     getParent() { return this.parent; }
@@ -47,7 +47,9 @@ function makeEnv(log) {
     getMaxRows() { return Math.max(1000, this.last + 50); }
     getRange(r, c, nr, nc) { return new Rng(this, r, c, nr, nc); }
     setRightToLeft() { return this; } setFrozenRows() { return this; }
-    setRowHeight() { return this; } setColumnWidth() { return this; }
+    setRowHeight(r, h) { this.rowHeights[r] = h; return this; }
+    setRowHeights(r, n, h) { for (var i = 0; i < n; i++) this.rowHeights[r + i] = h; return this; }
+    setColumnWidth(c, w) { this.colWidths[c] = w; return this; }
     setConditionalFormatRules() { return this; } getConditionalFormatRules() { return []; }
     insertImage(blob, c, r) { this.images.push({ c, r }); return chain({ getInherentWidth: () => 2016, getInherentHeight: () => 1512 }); }
   }
