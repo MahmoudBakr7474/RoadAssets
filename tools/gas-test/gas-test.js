@@ -190,8 +190,11 @@ ok(land.W <= innerW && land.H <= innerH, 'والعرضية كمان', land.W + '
 ok(Math.abs(port.W / port.H - 3024 / 4032) < 0.02, 'ونسبة الطولية محفوظة');
 ok(Math.abs(land.W / land.H - 4032 / 3024) < 0.02, 'ونسبة العرضية محفوظة');
 
-// الصورة المرسلة فعلاً بمقاس
+// الصورة المرسلة فعلاً بمقاس.
+// نمحي المقاس اللي ظبطته applySheetLayout عشان نتأكد إن الكتابة نفسها
+// بتصحّح العمود — مالك الشيت مش مطلوب منه يشغّل setup بإيده بعد كل نشر.
 const sized = Object.assign({}, rec, { recordId: 'test-sized', photoW: 3024, photoH: 4032 });
+delete recs.colWidths[colOf('صورة')];
 const rs = post({ action: 'record', code: ENG, record: sized,
   photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
 ok(rs.ok === true, 'سجل بمقاس اتكتب', 'صف ' + rs.row);
@@ -199,7 +202,7 @@ ok(rs.ok === true, 'سجل بمقاس اتكتب', 'صف ' + rs.row);
 // والمقاس ده بيوصل للشيت فعلاً: ارتفاع الصف وعرض العمود
 ok(recs.rowHeights[rs.row] === ROWH, 'ارتفاع الصف اتظبط عند الكتابة',
    recs.rowHeights[rs.row] + 'px');
-ok(recs.colWidths[colOf('صورة')] === COLW, 'وعرض عمود الصورة كذلك',
+ok(recs.colWidths[colOf('صورة')] === COLW, 'وعرض العمود بيتصحّح من غير setup',
    recs.colWidths[colOf('صورة')] + 'px');
 
 // صف قديم بارتفاع مختلف (من نسخة سابقة) applySheetLayout بتوحّده

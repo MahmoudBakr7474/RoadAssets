@@ -622,8 +622,11 @@ function attachPhoto(sheet, row, rec, photo) {
 
   setLink(sheet.getRange(row, COL_LINK), 'افتح الصورة الأصلية', file.getUrl());
 
-  // ارتفاع الصف من نسبة الصورة نفسها، فتملأ الخلية عرضاً وطولاً
+  /* مقاس الخانة ثابت لكل الصفوف.
+     العرض يُضبط هنا أيضاً لا في applySheetLayout وحدها: لولا ذلك لظلّ العمود
+     بعرضه القديم إلى أن يشغّل المالك setup بيده، فيبدو النشر كأنه لم يحدث. */
   sheet.setRowHeight(row, PHOTO_ROW_HEIGHT);
+  sheet.setColumnWidth(COL_PHOTO, PHOTO_COL_WIDTH);
 
   /* عمود واحد للصورة.
      نجرّب أولاً الصورة التي تملأ الخلية: أوضح شكل وتتحرك مع الفرز والتصفية.
