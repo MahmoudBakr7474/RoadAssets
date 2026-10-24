@@ -605,6 +605,30 @@ function writeRecord(sheet, row, rec, photo, engineer) {
 function photoInnerWidth()  { return PHOTO_COL_WIDTH - 6; }
 function photoInnerHeight() { return PHOTO_ROW_HEIGHT - 6; }
 
+/**
+ * مقاس خانة الصورة: ثابت لكل الصفوف، ويُصحَّح نفسه.
+ *
+ * applySheetLayout لا تُستدعى إلا من setup أو عند إنشاء التبويب، فلو ظلّ
+ * المقاس معلّقاً عليها وحدها لبقي العمود بعرضه القديم والصفوف السابقة
+ * بأطوالها الأولى إلى أن يفتح المالك المحرّر بيده — وهذا بالضبط شكل
+ * «نشرتُ ولم يتغيّر شيء».
+ *
+ * فأول سجل بعد أي نشر يُصلح الجدول كله: نقيس أول صف بيانات، فإن خالف
+ * المقاس المطلوب وحّدنا الصفوف جميعاً. بعدها يصير الفحص رخيصاً لا عمل له.
+ */
+function ensurePhotoCellSize(sheet, row) {
+  sheet.setRowHeight(row, PHOTO_ROW_HEIGHT);
+  sheet.setColumnWidth(COL_PHOTO, PHOTO_COL_WIDTH);
+
+  var dataRows = sheet.getLastRow() - 1;
+  if (dataRows < 1) return;
+  try {
+    if (sheet.getRowHeight(2) !== PHOTO_ROW_HEIGHT) {
+      sheet.setRowHeights(2, dataRows, PHOTO_ROW_HEIGHT);
+    }
+  } catch (e) {}   // المقاس زينة: لا يُفشل تسجيل أصل أبداً
+}
+
 function attachPhoto(sheet, row, rec, photo) {
   var bytes = Utilities.base64Decode(photo.base64);
   var blob = Utilities.newBlob(bytes, photo.mimeType || 'image/jpeg', buildPhotoName(rec, photo));
@@ -622,11 +646,7 @@ function attachPhoto(sheet, row, rec, photo) {
 
   setLink(sheet.getRange(row, COL_LINK), 'افتح الصورة الأصلية', file.getUrl());
 
-  /* مقاس الخانة ثابت لكل الصفوف.
-     العرض يُضبط هنا أيضاً لا في applySheetLayout وحدها: لولا ذلك لظلّ العمود
-     بعرضه القديم إلى أن يشغّل المالك setup بيده، فيبدو النشر كأنه لم يحدث. */
-  sheet.setRowHeight(row, PHOTO_ROW_HEIGHT);
-  sheet.setColumnWidth(COL_PHOTO, PHOTO_COL_WIDTH);
+  ensurePhotoCellSize(sheet, row);
 
   /* عمود واحد للصورة.
      نجرّب أولاً الصورة التي تملأ الخلية: أوضح شكل وتتحرك مع الفرز والتصفية.

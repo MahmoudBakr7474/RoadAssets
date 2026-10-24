@@ -205,12 +205,25 @@ ok(recs.rowHeights[rs.row] === ROWH, 'ارتفاع الصف اتظبط عند ا
 ok(recs.colWidths[colOf('صورة')] === COLW, 'وعرض العمود بيتصحّح من غير setup',
    recs.colWidths[colOf('صورة')] + 'px');
 
-// صف قديم بارتفاع مختلف (من نسخة سابقة) applySheetLayout بتوحّده
+// صفوف قديمة بأطوال النسخة السابقة: أول سجل جديد لازم يوحّدهم
 recs.rowHeights[2] = 416;
-vm.runInContext('applySheetLayout', ctx)(recs);
-ok(recs.rowHeights[2] === ROWH, 'والصفوف القديمة بتتوحّد على نفس المقاس',
-   recs.rowHeights[2] + 'px');
+recs.rowHeights[3] = 234;
+const fixer = Object.assign({}, rec, { recordId: 'test-fixer' });
+post({ action: 'record', code: ENG, record: fixer,
+  photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
+ok(recs.rowHeights[2] === ROWH && recs.rowHeights[3] === ROWH,
+   'والصفوف القديمة بتتوحّد من غير setup كمان',
+   recs.rowHeights[2] + 'px / ' + recs.rowHeights[3] + 'px');
 ok(recs.rowHeights[1] === 46, 'وصف العناوين بيفضل 46', recs.rowHeights[1] + 'px');
+
+// ولمّا يبقى المقاس مظبوط، مافيش شغل زيادة مع كل سجل
+let heightWrites = 0;
+const realSetRowHeights = recs.setRowHeights.bind(recs);
+recs.setRowHeights = (r, n, h) => { heightWrites++; return realSetRowHeights(r, n, h); };
+post({ action: 'record', code: ENG, record: Object.assign({}, rec, { recordId: 'test-noop' }),
+  photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
+recs.setRowHeights = realSetRowHeights;
+ok(heightWrites === 0, 'ومابيعيدش توحيد الجدول كله على الفاضي', heightWrites + ' مرة');
 
 // نقطة واحدة: من = إلى
 const pt = Object.assign({}, rec, { recordId: 'test-2', kmFrom: 12.5, kmTo: 12.5, assetType: 'جسر' });

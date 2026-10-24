@@ -48,6 +48,7 @@ function makeEnv(log) {
     getRange(r, c, nr, nc) { return new Rng(this, r, c, nr, nc); }
     setRightToLeft() { return this; } setFrozenRows() { return this; }
     setRowHeight(r, h) { this.rowHeights[r] = h; return this; }
+    getRowHeight(r) { return this.rowHeights[r] || 21; }
     setRowHeights(r, n, h) { for (var i = 0; i < n; i++) this.rowHeights[r + i] = h; return this; }
     setColumnWidth(c, w) { this.colWidths[c] = w; return this; }
     setConditionalFormatRules() { return this; } getConditionalFormatRules() { return []; }
