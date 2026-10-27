@@ -33,7 +33,14 @@ var PHOTO_FOLDER = 'صور أصول الطرق';
  * التطبيق يقرؤه عند الدخول، فإن وجد الخادم أقدم منه نبّه فوراً — بدل أن
  * تُكتب الحقول في أعمدة خاطئة بصمت كما حدث قبل.
  */
-var SERVER_VERSION = 7;
+var SERVER_VERSION = 8;
+
+/**
+ * نسخة شكل الجدول. ترتفع مع أي تغيير في الأعمدة أو المقاسات أو شكل الصور.
+ * تُخزَّن داخل الورقة نفسها، فأول سجل بعد النشر يرى أن الجدول أقدم فيصلحه.
+ * بذلك لا يحتاج المالك أن يفتح المحرّر ويشغّل setup بعد كل نشر.
+ */
+var LAYOUT_VERSION = 10;
 
 /**
  * مقاس خانة الصورة — ثابت لكل الصفوف.
@@ -43,10 +50,24 @@ var SERVER_VERSION = 7;
  *   ارتفاع الصف 60 نقطة  =  80 بكسل   (60 × 96 ÷ 72)
  *
  * جوجل شيت يقيس بالبكسل وExcel بالحروف والنقاط، ومن هنا التحويل.
- * الصورة تُحفظ داخل هذا الإطار محافظةً على نسبتها.
  */
 var PHOTO_COL_WIDTH = 124;
 var PHOTO_ROW_HEIGHT = 80;
+
+/**
+ * شكل الصورة داخل الخانة. الأصل في Drive لا يتأثر بأيٍّ من هذه:
+ *
+ *   'stretch' — تُمَدّ لتملأ الخانة. كل الصور بمقاس واحد تماماً، لكن النِّسَب
+ *               تتشوّه: صورة طولية 3:4 داخلة في خانة 1.55:1 يتضاعف عرضها.
+ *               هذا ما كان يفعله ماكرو Excel القديم: AddPicture بعرض الخلية
+ *               وارتفاعها.
+ *   'crop'    — تُقَصّ من الأطراف: مقاس واحد ونِسَب سليمة، لكن حوافّ الصورة
+ *               تغيب عن المعاينة.
+ *   'fit'     — تدخل كاملةً محافظةً على نسبتها، فيتفاوت عرضها بين الصفوف.
+ *
+ * التبديل بينها كلمة واحدة ثم نشر — لا شيء غيرها يتغيّر.
+ */
+var PHOTO_FIT = 'stretch';
 
 /**
  * صورة تملأ الخلية في عمود «الصورة»: أوضح شكل، وتتحرك مع الفرز والتصفية.
@@ -140,12 +161,20 @@ function book() {
 
 /** للتأكد من أن النشر يعمل: افتح رابط /exec في المتصفح */
 function doGet() {
+  // الجدول مرّة واحدة: هذه الدالة تُستدعى مع كل دخول للتطبيق
+  var sh = getSheet();
   return json({
     ok: true,
     service: 'حصر أصول الطرق',
     version: SERVER_VERSION,
     sheet: SHEET_NAME,
-    rows: Math.max(0, getSheet().getLastRow() - 1)
+    rows: Math.max(0, sh.getLastRow() - 1),
+    // الطريقة التي نجحت في عرض الصور: بها نعرف — دون فتح الجدول — إن كنا
+    // على الصيغة (تتحرك مع الفرز) أم هبطنا للصورة العائمة
+    photoFit: PHOTO_FIT,
+    photoMode: getLayoutMark(sh, 'photoMode'),
+    photoError: getLayoutMark(sh, 'photoError'),
+    layout: getLayoutMark(sh, 'photoLayout') + '/' + LAYOUT_VERSION
   });
 }
 
@@ -214,10 +243,10 @@ function doPost(e) {
     if (existing > 0) return json({ ok: true, row: existing, duplicate: true });
 
     var row = sheet.getLastRow() + 1;
-    writeRecord(sheet, row, rec, payload.photo, user.name);
+    var photoId = writeRecord(sheet, row, rec, payload.photo, user.name);
     touchUser(user, 1);
 
-    return json({ ok: true, row: row });
+    return json({ ok: true, row: row, photoId: photoId || '' });
 
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -596,7 +625,127 @@ function writeRecord(sheet, row, rec, photo, engineer) {
     setLink(sheet.getRange(row, COL_MAP), 'افتح الخريطة', mapUrl);
   }
 
-  if (photo && photo.base64) attachPhoto(sheet, row, rec, photo);
+  ensurePhotoLayout(sheet, row);
+
+  // يرجّع معرّف الصورة في Drive — به تتحقّق أداة الفحص من الرابط دون فتح الجدول
+  return (photo && photo.base64) ? attachPhoto(sheet, row, rec, photo) : '';
+}
+
+// ---------------- شكل الجدول وصيانته ----------------
+
+/**
+ * علامة مخفية داخل الورقة: نسخة الشكل، والطريقة التي نجحت في عرض الصور.
+ *
+ * بيانات مطوّر (Developer Metadata) لا تظهر للمالك ولا تأخذ عموداً. فائدتها
+ * أن أول سجل بعد أي نشر يكتشف أن الجدول أقدم من الكود فيصلحه وحده — بدل أن
+ * يبقى على شكله القديم حتى يفتح المالك المحرّر ويشغّل setup بيده.
+ */
+function getLayoutMark(sheet, key) {
+  try {
+    var all = sheet.getDeveloperMetadata();
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getKey() === key) return String(all[i].getValue() || '');
+    }
+  } catch (e) {}
+  return '';
+}
+
+function setLayoutMark(sheet, key, value) {
+  try {
+    var all = sheet.getDeveloperMetadata();
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getKey() === key) { all[i].setValue(String(value)); return; }
+    }
+    sheet.addDeveloperMetadata(key, String(value));
+  } catch (e) {}
+}
+
+/** أقصى وقت تستغرقه إعادة بناء الصور في المرّة الواحدة */
+var PHOTO_REBUILD_BUDGET_MS = 90 * 1000;
+
+/**
+ * يضبط شكل الجدول ومقاس الصف، ويصلح الجدول كله مرّة واحدة بعد كل نشر.
+ *
+ * الشكل زينة لا تستحق أن تُفشل تسجيل أصل في الميدان، فكل شيء هنا داخل try.
+ */
+function ensurePhotoLayout(sheet, row) {
+  try {
+    sheet.setRowHeight(row, PHOTO_ROW_HEIGHT);
+    sheet.setColumnWidth(COL_PHOTO, PHOTO_COL_WIDTH);
+
+    if (getLayoutMark(sheet, 'photoLayout') === String(LAYOUT_VERSION)) return;
+
+    applySheetLayout(sheet);
+    if (rebuildPhotoCells(sheet)) {
+      setLayoutMark(sheet, 'photoLayout', LAYOUT_VERSION);
+      setLayoutMark(sheet, 'photoError', '');   // خطأ نسخة قديمة لا يضلّل بعد نجاحها
+    }
+  } catch (e) {}
+}
+
+/** يستخرج معرّف ملف Drive من رابطه */
+function driveIdFromUrl(url) {
+  var s = String(url || '');
+  var m = s.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+  if (m) return m[1];
+  m = s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : '';
+}
+
+/**
+ * يعيد بناء صور العمود كله بالشكل الحالي، معتمداً على رابط الأصل المحفوظ
+ * في العمود المجاور — فلا يحتاج أن تُرفع الصور من جديد.
+ *
+ * يرجّع true إن أتمّ الجدول، وfalse إن بلغ حدّ الوقت فتوقّف ليُكمل السجلُ
+ * التالي من حيث وقف (الأب سكريبت يقطع التنفيذ عند ست دقائق).
+ */
+function rebuildPhotoCells(sheet) {
+  var last = sheet.getLastRow();
+  if (last < 2) return true;
+
+  var links = sheet.getRange(2, COL_LINK, last - 1, 1).getRichTextValues();
+
+  // الصور العائمة القديمة تطفو فوق الخانة ولا تُستبدل بالكتابة فيها،
+  // فنفهرسها بالصف لنزيلها أولاً
+  var byRow = {};
+  try {
+    var floats = sheet.getImages();
+    for (var j = 0; j < floats.length; j++) {
+      var r = floats[j].getAnchorCell().getRow();
+      (byRow[r] = byRow[r] || []).push(floats[j]);
+    }
+  } catch (e) {}
+
+  var started = Date.now();
+
+  for (var i = 0; i < links.length; i++) {
+    var row = i + 2;
+    var id = driveIdFromUrl(links[i][0] ? links[i][0].getLinkUrl() : '');
+    if (!id) continue;          // صف بلا صورة — لا شأن لنا به
+
+    var old = byRow[row] || [];
+    for (var k = 0; k < old.length; k++) { try { old[k].remove(); } catch (e) {} }
+
+    sheet.getRange(row, COL_PHOTO).clearContent();
+    setPhotoCell(sheet, row, id, 'صورة الصف ' + (row - 1));
+
+    if (Date.now() - started > PHOTO_REBUILD_BUDGET_MS) return false;
+  }
+  return true;
+}
+
+/** يعيد ضبط مقاس كل الصور — يُشغَّل من قائمة الجدول لا من المحرّر */
+function fixPhotoSizes() {
+  var sheet = getSheet();
+  setLayoutMark(sheet, 'photoMode', '');      // نعيد اختيار الطريقة من أولها
+  var done = rebuildPhotoCells(sheet);
+  setLayoutMark(sheet, 'photoLayout', done ? LAYOUT_VERSION : '');
+  try {
+    SpreadsheetApp.getUi().alert(done
+      ? 'تم ضبط مقاس كل الصور.'
+      : 'ضبطنا جزءاً من الصور — شغّل الأمر مرة أخرى لإكمال الباقي.');
+  } catch (e) {}
+  return done;
 }
 
 // ---------------- الصورة ----------------
@@ -606,34 +755,138 @@ function photoInnerWidth()  { return PHOTO_COL_WIDTH - 6; }
 function photoInnerHeight() { return PHOTO_ROW_HEIGHT - 6; }
 
 /**
- * مقاس خانة الصورة: ثابت لكل الصفوف، ويُصحَّح نفسه.
- *
- * applySheetLayout لا تُستدعى إلا من setup أو عند إنشاء التبويب، فلو ظلّ
- * المقاس معلّقاً عليها وحدها لبقي العمود بعرضه القديم والصفوف السابقة
- * بأطوالها الأولى إلى أن يفتح المالك المحرّر بيده — وهذا بالضبط شكل
- * «نشرتُ ولم يتغيّر شيء».
- *
- * فأول سجل بعد أي نشر يُصلح الجدول كله: نقيس أول صف بيانات، فإن خالف
- * المقاس المطلوب وحّدنا الصفوف جميعاً. بعدها يصير الفحص رخيصاً لا عمل له.
+ * الرابط الذي يقرأ منه جوجل الصورة.
+ * في وضع القصّ نُلحق به المقاس المطلوب: جوجل يرجّع الصورة مقصوصة به تماماً،
+ * بضعف مقاس الخانة لتبقى واضحة على الشاشات عالية الكثافة.
  */
-function ensurePhotoCellSize(sheet, row) {
-  sheet.setRowHeight(row, PHOTO_ROW_HEIGHT);
-  sheet.setColumnWidth(COL_PHOTO, PHOTO_COL_WIDTH);
+function photoSourceUrl(fileId) {
+  var url = 'https://lh3.googleusercontent.com/d/' + fileId;
+  if (PHOTO_FIT === 'crop') {
+    url += '=w' + (PHOTO_COL_WIDTH * 2) + '-h' + (PHOTO_ROW_HEIGHT * 2) + '-c';
+  }
+  return url;
+}
 
-  var dataRows = sheet.getLastRow() - 1;
-  if (dataRows < 1) return;
+/**
+ * الطرق الممكنة لوضع الصورة، مرتّبة من الأفضل إلى الاحتياطي:
+ *
+ *   formula / formulaSemi — صيغة IMAGE بوضعها الثاني: تَمُدّ الصورة لتملأ
+ *     الخانة متجاهلةً نسبتها. نسختان لأن فاصل وسائط الصيغة يتبع لغة الجدول،
+ *     وقد وقعنا في هذا قبلاً مع HYPERLINK.
+ *   cell — صورة داخل الخلية: تحافظ على النسبة دائماً، فتصلح للقصّ والاحتواء
+ *     لا للمدّ.
+ *   float — صورة عائمة بمقاس الخانة بالضبط. مضمونة لأنها لا تحتاج رابطاً،
+ *     لكنها لا تتحرك مع الفرز والتصفية. وهي ما كان ماكرو Excel القديم يفعله.
+ */
+function photoModeOrder() {
+  if (!PHOTO_IN_CELL) return ['float'];
+  if (PHOTO_FIT === 'stretch') return ['formula', 'float'];
+  return ['cell', 'float'];
+}
+
+/**
+ * الفاصل الذي تقبله صيغ هذا الجدول — فاصلة أم فاصلة منقوطة، تبعاً للغته.
+ *
+ * نكتشفه بصيغة حسابية بسيطة لا بصورة: نتيجتها تُعرف فوراً، بينما الصورة قد
+ * تبقى «قيد التحميل» ثوانيَ فتبدو كأنها فشلت. هذا بالضبط ما أوقعنا سابقاً.
+ * النتيجة تُحفظ في الورقة فلا تتكرّر التجربة.
+ */
+function formulaSeparator(sheet) {
+  var saved = getLayoutMark(sheet, 'formulaSep');
+  if (saved) return saved;
+
+  var sep = ',';
   try {
-    if (sheet.getRowHeight(2) !== PHOTO_ROW_HEIGHT) {
-      sheet.setRowHeights(2, dataRows, PHOTO_ROW_HEIGHT);
+    var probe = sheet.getRange(1, HEADERS.length + 2);
+    probe.setFormula('=SUM(1,2)');
+    SpreadsheetApp.flush();
+    if (Number(probe.getValue()) !== 3) sep = ';';
+    probe.clearContent();
+  } catch (e) { sep = ';'; }
+
+  setLayoutMark(sheet, 'formulaSep', sep);
+  return sep;
+}
+
+/** يضع الصورة بطريقة بعينها. يرجّع true إن لم ترفضها الورقة */
+var lastPhotoError = '';
+
+function putPhoto(sheet, row, fileId, alt, mode, blob) {
+  var cell = sheet.getRange(row, COL_PHOTO);
+  try {
+    if (mode === 'formula') {
+      cell.setFormula('=IMAGE("' + photoSourceUrl(fileId) + '"' +
+        formulaSeparator(sheet) + ' 2)');
+      return true;
     }
-  } catch (e) {}   // المقاس زينة: لا يُفشل تسجيل أصل أبداً
+    if (mode === 'cell') {
+      cell.setValue(
+        SpreadsheetApp.newCellImage()
+          .setSourceUrl(photoSourceUrl(fileId))
+          .setAltTextTitle(alt)
+          .setAltTextDescription('افتح الصورة الأصلية من العمود المجاور')
+          .build()
+      );
+      return true;
+    }
+    if (mode === 'float') {
+      /* الأصل لا يصلح هنا: insertImage يرفض أي blob فوق ميجابايتين أو مليون
+         بكسل، وصورة الموبايل أضعاف ذلك. والمصغّرة تكفي: الخانة 118×74. */
+      var src = null;
+      try { src = DriveApp.getFileById(fileId).getThumbnail(); } catch (e) {}
+      sizeImage(sheet.insertImage(src || blob, COL_PHOTO, row));
+      return true;
+    }
+  } catch (e) { lastPhotoError = mode + ' → ' + String(e && e.message ? e.message : e); }
+  return false;
+}
+
+/**
+ * الصيغة قد تُكتب بنجاح ثم تعرض ‎#ERROR!‎ — وهذا لا يرمي استثناءً، فلا تكشفه
+ * إلا قراءة الخانة بعد حساب الورقة.
+ */
+function photoCellBroken(sheet, row) {
+  try {
+    SpreadsheetApp.flush();
+    var v = String(sheet.getRange(row, COL_PHOTO).getValue() || '');
+    /* ‎#N/A‎ تعني «قيد التحميل» في أغلب الأحوال، والصورة تظهر بعد ثانية.
+       الخطأ الحقيقي الذي يستحق النزول للاحتياطي هو ‎#ERROR!‎ وحده. */
+    return v.indexOf('#ERROR') === 0;
+  } catch (e) { return false; }
+}
+
+/**
+ * يكتب الصورة في خانتها، ويحفظ الطريقة التي نجحت حتى لا نفحص مع كل سجل:
+ * الفحص يحتاج flush وهو بطيء، والمهندس في الميدان ينتظر.
+ */
+function setPhotoCell(sheet, row, fileId, alt, blob) {
+  var saved = getLayoutMark(sheet, 'photoMode');
+  if (saved && putPhoto(sheet, row, fileId, alt, saved, blob)) return saved;
+
+  var order = photoModeOrder();
+  for (var i = 0; i < order.length; i++) {
+    if (!putPhoto(sheet, row, fileId, alt, order[i], blob)) continue;
+    if (order[i] === 'float' || !photoCellBroken(sheet, row)) {
+      setLayoutMark(sheet, 'photoMode', order[i]);
+      return order[i];
+    }
+    sheet.getRange(row, COL_PHOTO).clearContent();   // فشلت، ننظّف قبل التالية
+  }
+
+  setLayoutMark(sheet, 'photoError', lastPhotoError || 'الصيغة كُتبت ثم أعطت خطأ');
+  sheet.getRange(row, COL_PHOTO)
+    .setValue('افتح الرابط المجاور ←')
+    .setFontColor('#9a3412')
+    .setWrap(true);
+  return '';
 }
 
 function attachPhoto(sheet, row, rec, photo) {
   var bytes = Utilities.base64Decode(photo.base64);
   var blob = Utilities.newBlob(bytes, photo.mimeType || 'image/jpeg', buildPhotoName(rec, photo));
 
-  // (1) الأصل بدقته الكاملة في Drive، مرتَّباً في مجلد لكل طريق
+  // (1) الأصل بدقته الكاملة في Drive، مرتَّباً في مجلد لكل طريق.
+  //     لا يمسّه أيٌّ من أشكال العرض: المقاس في الجدول وحده.
   var folder = getFolder(PHOTO_FOLDER, DriveApp.getRootFolder());
   var roadFolder = getFolder('طريق ' + (rec.roadNo || 'غير محدد'), folder);
   var file = roadFolder.createFile(blob);
@@ -644,53 +897,29 @@ function attachPhoto(sheet, row, rec, photo) {
     try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
   }
 
+  /* (2) الرابط في العمود المجاور لا في خانة الصورة: خلية فيها صورة لا تقبل
+         أن تكون رابطاً في الوقت نفسه — قيد في Google Sheets. */
   setLink(sheet.getRange(row, COL_LINK), 'افتح الصورة الأصلية', file.getUrl());
 
-  ensurePhotoCellSize(sheet, row);
+  // (3) الصورة في خانتها
+  setPhotoCell(sheet, row, file.getId(), buildPhotoName(rec, photo), blob);
 
-  /* عمود واحد للصورة.
-     نجرّب أولاً الصورة التي تملأ الخلية: أوضح شكل وتتحرك مع الفرز والتصفية.
-     فإن تعذّرت (لم تُفتح المشاركة مثلاً) وضعنا صورة عائمة في الخانة نفسها —
-     تُبنى من البايتات مباشرة فلا تحتاج مشاركة ولا إنترنت.
-
-     ملاحظة: خلية فيها صورة لا تقبل أن تكون رابطاً في الوقت نفسه — هذا قيد في
-     Google Sheets. لذلك يقع رابط الأصل في العمود المجاور مباشرة. */
-  var done = false;
-
-  if (PHOTO_IN_CELL) {
-    try {
-      sheet.getRange(row, COL_PHOTO).setValue(
-        SpreadsheetApp.newCellImage()
-          .setSourceUrl('https://lh3.googleusercontent.com/d/' + file.getId())
-          .setAltTextTitle(buildPhotoName(rec, photo))
-          .setAltTextDescription('افتح الصورة الأصلية من العمود المجاور')
-          .build()
-      );
-      done = true;
-    } catch (e) {}
-  }
-
-  if (!done) {
-    try {
-      fitImage(sheet.insertImage(blob, COL_PHOTO, row));
-      done = true;
-    } catch (err) {}
-  }
-
-  if (!done) {
-    sheet.getRange(row, COL_PHOTO)
-      .setValue('افتح الرابط المجاور ←')
-      .setFontColor('#9a3412')
-      .setWrap(true);
-  }
+  return file.getId();
 }
 
-/** تدخل الصورة داخل الخانة كاملةً دون تشويه نسبتها */
-function fitImage(img) {
+/**
+ * مقاس الصورة العائمة.
+ * في المدّ والقصّ تملأ الخانة بالضبط فتتساوى كل الصفوف (القصّ لا يتاح لصورة
+ * عائمة، فتُمَدّ مثلها)، وفي الاحتواء تدخل كاملةً محافظةً على نسبتها.
+ */
+function sizeImage(img) {
+  var w = photoInnerWidth(), h = photoInnerHeight();
+
+  if (PHOTO_FIT !== 'fit') { img.setWidth(w); img.setHeight(h); return; }
+
   var iw = img.getInherentWidth(), ih = img.getInherentHeight();
   if (!iw || !ih) return;
-
-  var scale = Math.min(photoInnerWidth() / iw, photoInnerHeight() / ih);
+  var scale = Math.min(w / iw, h / ih);
   if (!(scale > 0) || !isFinite(scale)) return;
   img.setWidth(Math.max(1, Math.round(iw * scale)));
   img.setHeight(Math.max(1, Math.round(ih * scale)));
@@ -718,6 +947,7 @@ function onOpen() {
     .createMenu('حصر الأصول')
     .addItem('توليد رموز للمستخدمين الجدد', 'fillMissingCodes')
     .addItem('عرض رموز الدخول', 'showCodes')
+    .addItem('إصلاح مقاس الصور', 'fixPhotoSizes')
     .addItem('تجهيز الجداول', 'setup')
     .addToUi();
 }

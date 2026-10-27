@@ -170,60 +170,153 @@ const COLW = vm.runInContext('PHOTO_COL_WIDTH', ctx);
 const ROWH = vm.runInContext('PHOTO_ROW_HEIGHT', ctx);
 const innerW = vm.runInContext('photoInnerWidth', ctx)();
 const innerH = vm.runInContext('photoInnerHeight', ctx)();
+const setMark = vm.runInContext('setLayoutMark', ctx);
+const getMark = vm.runInContext('getLayoutMark', ctx);
+const COL_LINK = colOf('رابط الصورة');
+const COL_PHOTO = colOf('صورة');
 
 // الأرقام مختارة لتطابق Excel: عرض 17 حرفاً ≈ 124px، ارتفاع 60pt = 80px
 ok(COLW === 124, 'عرض العمود 124 بكسل (= 17 في Excel)', COLW + 'px');
 ok(ROWH === 80, 'ارتفاع الصف 80 بكسل (= 60 نقطة في Excel)', ROWH + 'px');
 
-// الصورة تدخل الخانة كاملةً بلا تشويه، طولية كانت أو عرضية
-const fit = (iw, ih) => {
-  let W = 0, H = 0;
-  vm.runInContext('fitImage', ctx)({
-    getInherentWidth: () => iw, getInherentHeight: () => ih,
-    setWidth: v => { W = v; }, setHeight: v => { H = v; },
-  });
-  return { W, H };
+// جوهر الموضوع: صورة طولية وصورة عرضية لازم ينتهيا لنفس الشيء بالظبط
+const shoot = (id, w, h) => {
+  const r = Object.assign({}, rec, { recordId: id, photoW: w, photoH: h });
+  const res = post({ action: 'record', code: ENG, record: r,
+    photo: { base64: Buffer.from(id).toString('base64'), mimeType: 'image/jpeg' } });
+  return { row: res.row, cell: recs.getRange(res.row, COL_PHOTO).getValue(), id: res.photoId };
 };
-const port = fit(3024, 4032), land = fit(4032, 3024);
-ok(port.W <= innerW && port.H <= innerH, 'الطولية جوّه الخانة', port.W + '×' + port.H);
-ok(land.W <= innerW && land.H <= innerH, 'والعرضية كمان', land.W + '×' + land.H);
-ok(Math.abs(port.W / port.H - 3024 / 4032) < 0.02, 'ونسبة الطولية محفوظة');
-ok(Math.abs(land.W / land.H - 4032 / 3024) < 0.02, 'ونسبة العرضية محفوظة');
+const portrait = shoot('shot-portrait', 3024, 4032);
+const landscape = shoot('shot-landscape', 4032, 3024);
 
-// الصورة المرسلة فعلاً بمقاس.
-// نمحي المقاس اللي ظبطته applySheetLayout عشان نتأكد إن الكتابة نفسها
-// بتصحّح العمود — مالك الشيت مش مطلوب منه يشغّل setup بإيده بعد كل نشر.
-const sized = Object.assign({}, rec, { recordId: 'test-sized', photoW: 3024, photoH: 4032 });
-delete recs.colWidths[colOf('صورة')];
-const rs = post({ action: 'record', code: ENG, record: sized,
-  photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
-ok(rs.ok === true, 'سجل بمقاس اتكتب', 'صف ' + rs.row);
+const shape = s => String(s).replace(/FAKEDRIVEID\d+/, '<ID>');
+ok(shape(portrait.cell) === shape(landscape.cell),
+   'الطولية والعرضية بنفس المحتوى بالظبط', shape(portrait.cell));
+ok(/^=IMAGE\("https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]+", 2\)$/.test(portrait.cell),
+   'الصيغة صح والوضع 2 = مَدّ الصورة لتملأ الخانة');
+ok(!!portrait.id && portrait.id !== landscape.id,
+   'ورد التسجيل بيحمل معرّف الصورة', portrait.id);
 
-// والمقاس ده بيوصل للشيت فعلاً: ارتفاع الصف وعرض العمود
-ok(recs.rowHeights[rs.row] === ROWH, 'ارتفاع الصف اتظبط عند الكتابة',
-   recs.rowHeights[rs.row] + 'px');
-ok(recs.colWidths[colOf('صورة')] === COLW, 'وعرض العمود بيتصحّح من غير setup',
-   recs.colWidths[colOf('صورة')] + 'px');
+// الصورة العائمة (الاحتياطي) لازم تدّي نفس المقاس للاتنين كمان
+const size = (iw, ih) => {
+  let W = 0, H = 0;
+  vm.runInContext('sizeImage', ctx)({
+    getInherentWidth: () => iw, getInherentHeight: () => ih,
+    setWidth: v => { W = v; return this; }, setHeight: v => { H = v; return this; },
+  });
+  return W + '×' + H;
+};
+ok(size(3024, 4032) === innerW + '×' + innerH && size(4032, 3024) === innerW + '×' + innerH,
+   'والعائمة كمان: مقاس واحد مهما كانت أبعاد الصورة', size(3024, 4032));
 
-// صفوف قديمة بأطوال النسخة السابقة: أول سجل جديد لازم يوحّدهم
-recs.rowHeights[2] = 416;
-recs.rowHeights[3] = 234;
-const fixer = Object.assign({}, rec, { recordId: 'test-fixer' });
-post({ action: 'record', code: ENG, record: fixer,
-  photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
-ok(recs.rowHeights[2] === ROWH && recs.rowHeights[3] === ROWH,
-   'والصفوف القديمة بتتوحّد من غير setup كمان',
-   recs.rowHeights[2] + 'px / ' + recs.rowHeights[3] + 'px');
-ok(recs.rowHeights[1] === 46, 'وصف العناوين بيفضل 46', recs.rowHeights[1] + 'px');
+// المقاس بيوصل للشيت فعلاً
+ok(recs.rowHeights[portrait.row] === ROWH, 'ارتفاع الصف اتظبط عند الكتابة',
+   recs.rowHeights[portrait.row] + 'px');
+ok(recs.colWidths[COL_PHOTO] === COLW, 'وعرض العمود بيتصحّح من غير setup',
+   recs.colWidths[COL_PHOTO] + 'px');
 
-// ولمّا يبقى المقاس مظبوط، مافيش شغل زيادة مع كل سجل
-let heightWrites = 0;
-const realSetRowHeights = recs.setRowHeights.bind(recs);
-recs.setRowHeights = (r, n, h) => { heightWrites++; return realSetRowHeights(r, n, h); };
-post({ action: 'record', code: ENG, record: Object.assign({}, rec, { recordId: 'test-noop' }),
-  photo: { base64: Buffer.from('x').toString('base64'), mimeType: 'image/jpeg' } });
-recs.setRowHeights = realSetRowHeights;
-ok(heightWrites === 0, 'ومابيعيدش توحيد الجدول كله على الفاضي', heightWrites + ' مرة');
+console.log('');
+console.log('=== 6ج) الاحتياطي لما الصيغة ترفض ===');
+
+/* فاصل وسائط الصيغة بيتبع لغة الجدول — وقعنا في ده قبل كده مع HYPERLINK.
+   بنكتشفه بصيغة حسابية نتيجتها معروفة فوراً، مش بصورة ممكن تفضل «بتحمّل». */
+setMark(recs, 'photoMode', ''); setMark(recs, 'formulaSep', '');
+recs.formulaSep = ';';
+const semi = shoot('shot-semi', 3024, 4032);
+ok(String(semi.cell).indexOf('"; 2)') > -1, 'جدول بلغة الفاصلة المنقوطة: الصيغة اتظبطت عليه',
+   shape(semi.cell));
+ok(getMark(recs, 'formulaSep') === ';', 'والفاصل اتخزّن فمابنجرّبش تاني');
+ok(recs.getLastRow() === semi.row,
+   'وتجربة الفاصل مامدّتش نطاق الجدول — وإلا اتكتب السجل اللي بعده في صف شارد',
+   'آخر صف ' + recs.getLastRow());
+
+setMark(recs, 'photoMode', ''); setMark(recs, 'formulaSep', '');
+recs.formulaSep = ',';
+recs.formulaFail = 99;                      // الورقة بترفض أي صيغة خالص
+const floated = shoot('shot-float', 3024, 4032);
+recs.formulaFail = 0;
+const fimg = recs.getImages().filter(i => i.r === floated.row)[0];
+ok(!!fimg, 'الصيغة فشلت فنزلنا للصورة العائمة');
+ok(fimg && fimg.w === innerW && fimg.h === innerH, 'وبمقاس الخانة بالظبط',
+   fimg ? fimg.w + '×' + fimg.h : '—');
+ok(!!(fimg && fimg.src && fimg.src.thumb),
+   'وبالمصغّرة لا الأصل — insertImage بيرفض أي صورة فوق 2 ميجا');
+ok(getMark(recs, 'photoMode') === 'float', 'والطريقة دي اتخزّنت');
+
+// الطريقة المخزّنة بتتستخدم على طول من غير فحص (الفحص فيه flush وهو بطيء)
+let flushes = 0;
+const realFlush = env.SpreadsheetApp.flush;
+env.SpreadsheetApp.flush = () => { flushes++; };
+shoot('shot-cached', 3024, 4032);
+env.SpreadsheetApp.flush = realFlush;
+ok(flushes === 0, 'والسجل اللي بعده مابيفحصش تاني', flushes + ' فحص');
+
+setMark(recs, 'photoMode', ''); setMark(recs, 'formulaSep', '');
+
+console.log('');
+console.log('=== 6د) إصلاح الصور القديمة ===');
+
+// صف قديم: رابط في مكانه، وصورة عائمة طافية فوق الخانة، ومفيش صيغة
+const oldRow = recs.getLastRow() + 1;
+recs.getRange(oldRow, 1).setValue(oldRow - 1);
+recs.getRange(oldRow, COL_LINK).setRichTextValue(
+  env.SpreadsheetApp.newRichTextValue().setText('افتح الصورة الأصلية')
+    .setLinkUrl('https://drive.google.com/file/d/FAKEDRIVEID99999/view').build());
+recs.getRange(oldRow, COL_PHOTO).setValue('');
+recs.insertImage({ name: 'قديمة' }, COL_PHOTO, oldRow);
+recs.rowHeights[oldRow] = 416;
+
+// صف تاني بلا صورة خالص — لازم يتعدّى من غير ما يوقع الإصلاح
+const bareRow = oldRow + 1;
+recs.getRange(bareRow, 1).setValue(bareRow - 1);
+
+setMark(recs, 'photoLayout', '3');          // الجدول أقدم من الكود
+shoot('shot-migrate', 3024, 4032);
+
+ok(/^=IMAGE\("https:\/\/lh3\.googleusercontent\.com\/d\/FAKEDRIVEID99999", 2\)$/
+   .test(recs.getRange(oldRow, COL_PHOTO).getValue()),
+   'الصف القديم اتصلّح من رابطه من غير ما نرفع الصورة تاني');
+ok(recs.getImages().filter(i => i.r === oldRow).length === 0,
+   'والصورة العائمة القديمة اتمسحت — وإلا فضلت طافية فوق الجديدة');
+ok(recs.rowHeights[oldRow] === ROWH, 'وارتفاع الصف اتوحّد', recs.rowHeights[oldRow] + 'px');
+ok(recs.getRange(bareRow, COL_PHOTO).getValue() === '', 'والصف اللي مالوش صورة اتعدّى');
+ok(getMark(recs, 'photoLayout') === String(vm.runInContext('LAYOUT_VERSION', ctx)),
+   'والعلامة اتحدّثت فالإصلاح مابيتكررش');
+
+let rebuilds = 0;
+const realRebuild = vm.runInContext('rebuildPhotoCells', ctx);
+vm.runInContext('rebuildPhotoCells = function (sh) { __count(); return __real(sh); }', ctx);
+ctx.__count = () => { rebuilds++; };
+ctx.__real = realRebuild;
+shoot('shot-after-migrate', 3024, 4032);
+ok(rebuilds === 0, 'والسجل اللي بعده مابيعيدش بناء الجدول', rebuilds + ' مرة');
+vm.runInContext('rebuildPhotoCells = __real', ctx);
+
+console.log('');
+console.log('=== 6هـ) الأشكال التانية ===');
+
+const url = vm.runInContext('photoSourceUrl', ctx);
+const order = vm.runInContext('photoModeOrder', ctx);
+const setFit = v => vm.runInContext('PHOTO_FIT = "' + v + '"', ctx);
+
+setFit('crop');
+ok(url('ABC') === 'https://lh3.googleusercontent.com/d/ABC=w248-h160-c',
+   'القصّ: المقاس في آخر الرابط', url('ABC'));
+ok(order()[0] === 'cell', 'وبيستخدم الصورة داخل الخلية', order().join(' ← '));
+
+setFit('fit');
+ok(size(3024, 4032) === '56×74' && size(4032, 3024) === '99×74',
+   'الاحتواء: السلوك القديم — النسبة محفوظة والعرض متفاوت', size(3024, 4032));
+
+setFit('stretch');
+ok(url('ABC') === 'https://lh3.googleusercontent.com/d/ABC', 'والمدّ بالرابط المجرّد');
+vm.runInContext('PHOTO_IN_CELL = false', ctx);
+ok(order().length === 1 && order()[0] === 'float',
+   'ولو الصور خاصة تماماً: العائمة وحدها', order().join(' ← '));
+vm.runInContext('PHOTO_IN_CELL = true', ctx);
+
+console.log('');
+console.log('=== 6و) حالات السجل ===');
 
 // نقطة واحدة: من = إلى
 const pt = Object.assign({}, rec, { recordId: 'test-2', kmFrom: 12.5, kmTo: 12.5, assetType: 'جسر' });
