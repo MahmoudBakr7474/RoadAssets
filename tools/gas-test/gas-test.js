@@ -175,6 +175,10 @@ const getMark = vm.runInContext('getLayoutMark', ctx);
 const COL_LINK = colOf('رابط الصورة');
 const COL_PHOTO = colOf('صورة');
 
+// 6ب إلى 6هـ: صيغة IMAGE — الطريقة القديمة، تبقى متاحة بـ PHOTO_REAL_IMAGE = false
+vm.runInContext('PHOTO_REAL_IMAGE = false', ctx);
+setMark(recs, 'photoMode', '');
+
 // الأرقام مختارة لتطابق Excel: عرض 17 حرفاً ≈ 124px، ارتفاع 60pt = 80px
 ok(COLW === 124, 'عرض العمود 124 بكسل (= 17 في Excel)', COLW + 'px');
 ok(ROWH === 80, 'ارتفاع الصف 80 بكسل (= 60 نقطة في Excel)', ROWH + 'px');
@@ -239,8 +243,9 @@ const fimg = recs.getImages().filter(i => i.r === floated.row)[0];
 ok(!!fimg, 'الصيغة فشلت فنزلنا للصورة العائمة');
 ok(fimg && fimg.w === innerW && fimg.h === innerH, 'وبمقاس الخانة بالظبط',
    fimg ? fimg.w + '×' + fimg.h : '—');
-ok(!!(fimg && fimg.src && fimg.src.thumb),
-   'وبالمصغّرة لا الأصل — insertImage بيرفض أي صورة فوق 2 ميجا');
+ok(!!fimg && fimg.src === 'https://lh3.googleusercontent.com/d/' + floated.id + '=s800',
+   'ومن رابط Google المصغّر لا الأصل — insertImage بيرفض أي صورة فوق مليون بكسل',
+   fimg && String(fimg.src.name || fimg.src));
 ok(getMark(recs, 'photoMode') === 'float', 'والطريقة دي اتخزّنت');
 
 // الطريقة المخزّنة بتتستخدم على طول من غير فحص (الفحص فيه flush وهو بطيء)
@@ -314,6 +319,67 @@ vm.runInContext('PHOTO_IN_CELL = false', ctx);
 ok(order().length === 1 && order()[0] === 'float',
    'ولو الصور خاصة تماماً: العائمة وحدها', order().join(' ← '));
 vm.runInContext('PHOTO_IN_CELL = true', ctx);
+
+console.log('');
+console.log('=== 6ز) صورة فعلية تنزل مع Excel ===');
+
+vm.runInContext('PHOTO_REAL_IMAGE = true', ctx);
+ok(order().join() === 'float', 'الإعداد الافتراضي: صورة عائمة فعلية وحدها', order().join(' ← '));
+
+// جدول قديم: الطريقة المحفوظة فيه صيغة IMAGE — لازم ماتتستخدمش تاني
+setMark(recs, 'photoMode', 'formula');
+const THUMB = Buffer.from('small-stamped-800px').toString('base64');
+const real = (id, extra) => {
+  const r = Object.assign({}, rec, { recordId: id });
+  const res = post({ action: 'record', code: ENG, record: r,
+    photo: Object.assign({ base64: Buffer.from('big-' + id).toString('base64'), mimeType: 'image/jpeg' }, extra) });
+  return { row: res.row, id: res.photoId, cell: recs.getRange(res.row, COL_PHOTO).getValue(),
+    imgs: recs.getImages().filter(i => i.r === res.row && i.c === COL_PHOTO) };
+};
+
+const withThumb = real('real-thumb', { thumbBase64: THUMB });
+ok(withThumb.cell === '', 'الخانة مافيهاش صيغة IMAGE — Excel مش هيشوف #NAME?', String(withThumb.cell));
+ok(withThumb.imgs.length === 1, 'فيها صورة فعلية واحدة', withThumb.imgs.length + ' صورة');
+const wt = withThumb.imgs[0] || {};
+ok(!!wt.src && Buffer.isBuffer(wt.src.bytes) && wt.src.bytes.toString('base64') === THUMB,
+   'من النسخة الصغيرة اللي بعتها الموبايل — مش الأصل', wt.src && wt.src.name);
+ok(wt.w === innerW && wt.h === innerH, 'بمقاس الخانة بالظبط', wt.w + '×' + wt.h);
+ok(getMark(recs, 'photoMode') === 'float', 'والطريقة المحفوظة بقت العائمة', getMark(recs, 'photoMode'));
+
+const noThumb = real('real-no-thumb');
+ok(noThumb.imgs.length === 1 && noThumb.imgs[0].src === 'https://lh3.googleusercontent.com/d/' + noThumb.id + '=s800',
+   'موبايل بنسخة قديمة مابيبعتش الصغيرة: من رابط Google بأطول ضلع 800',
+   noThumb.imgs[0] && String(noThumb.imgs[0].src));
+
+recs.rejectImage = (src) => typeof src === 'string';     // الرابط مش متاح (ملف مش متشارك)
+const noUrl = real('real-no-url');
+recs.rejectImage = null;
+ok(noUrl.imgs.length === 1 && !!noUrl.imgs[0].src.thumb, 'والرابط اترفض: مصغّرة Drive',
+   noUrl.imgs[0] && String(noUrl.imgs[0].src.name || noUrl.imgs[0].src));
+
+recs.rejectImage = () => true;                            // كل المصادر اترفضت
+const none = real('real-none', { thumbBase64: THUMB });
+recs.rejectImage = null;
+ok(none.imgs.length === 0 && /افتح الرابط المجاور/.test(none.cell),
+   'ولو كله اترفض: السجل بيتكتب، والخانة بتشاور على الرابط', String(none.cell));
+setMark(recs, 'photoError', '');
+
+// الصفوف القديمة بصيغة IMAGE بتتحوّل لصور فعلية لوحدها بعد النشر
+const formulaRow = recs.getLastRow() + 1;
+recs.getRange(formulaRow, 1).setValue(formulaRow - 1);
+recs.getRange(formulaRow, COL_LINK).setRichTextValue(
+  env.SpreadsheetApp.newRichTextValue().setText('افتح الصورة الأصلية')
+    .setLinkUrl('https://drive.google.com/file/d/FAKEDRIVEID77777/view').build());
+recs.getRange(formulaRow, COL_PHOTO).setFormula('=IMAGE("https://lh3.googleusercontent.com/d/FAKEDRIVEID77777", 2)');
+setMark(recs, 'photoLayout', '10');                       // الجدول على شكل النسخة اللي قبل
+real('real-migrate', { thumbBase64: THUMB });
+const migrated = recs.getImages().filter(i => i.r === formulaRow && i.c === COL_PHOTO);
+ok(recs.getRange(formulaRow, COL_PHOTO).getValue() === '', 'الصف القديم: الصيغة اتشالت',
+   String(recs.getRange(formulaRow, COL_PHOTO).getValue()));
+ok(migrated.length === 1 && migrated[0].src === 'https://lh3.googleusercontent.com/d/FAKEDRIVEID77777=s800',
+   'ومكانها صورة فعلية من رابط الأصل — من غير ما نرفع حاجة تاني',
+   migrated[0] && String(migrated[0].src));
+ok(getMark(recs, 'photoLayout') === '11', 'والعلامة اتحدّثت فالتحويل مابيتكررش', getMark(recs, 'photoLayout'));
 
 console.log('');
 console.log('=== 6و) حالات السجل ===');

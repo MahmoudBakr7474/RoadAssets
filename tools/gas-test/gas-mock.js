@@ -88,6 +88,8 @@ function makeEnv(log) {
     getDeveloperMetadata() { return this.meta.slice(); }
     insertImage(blob, c, r) {
       const sh = this;
+      // ورقة ترفض مصدراً بعينه، كما يرفض Google رابطاً لا يصل إليه أو صورة كبيرة
+      if (this.rejectImage && this.rejectImage(blob)) throw new Error('image rejected');
       const img = {
         c, r, w: 0, h: 0, src: blob,
         getInherentWidth: () => (blob && blob.iw) || 2016,

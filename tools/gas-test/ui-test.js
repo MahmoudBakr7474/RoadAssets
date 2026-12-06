@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8099';
 const OUT = process.env.SP || '.';
-const PHOTO = __dirname + '/test-bridge.jpg';
+const PHOTO = process.env.PHOTO || __dirname + '/test-bridge.jpg';
 
 const CFG = `window.CONFIG={ENDPOINT:'https://script.google.com/macros/s/FAKE/exec',
  DIRECTIONS:[{value:'رئيسي',en:'Main'},{value:'عكسي',en:'Opposite'}],
@@ -18,7 +18,22 @@ const CFG = `window.CONFIG={ENDPOINT:'https://script.google.com/macros/s/FAKE/ex
  CONDITIONS:[{value:'سليم',en:'Sound',tone:'good'},
    {value:'عيب ثانوي',en:'Minor defect',tone:'warn'},
    {value:'عيب رئيسي',en:'Major defect',tone:'bad'}],
- GPS_WARN_ACCURACY_M:30, PHOTO_STAMP:true, PHOTO_MAX_EDGE_PX:0, RETRY_EVERY_MIN:2};`;
+ GPS_WARN_ACCURACY_M:30, PHOTO_STAMP:true, PHOTO_MAX_EDGE_PX:1600, PHOTO_SHEET_EDGE_PX:800,
+ RETRY_EVERY_MIN:2};`;
+
+/* أبعاد JPEG من رأسه — بلا مكتبات */
+function jpegSize(buf) {
+  for (let i = 2; i < buf.length - 9;) {
+    if (buf[i] !== 0xFF) { i++; continue; }
+    const m = buf[i + 1];
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+      return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+    }
+    i += 2 + buf.readUInt16BE(i + 2);
+  }
+  return null;
+}
+const edgeOf = (b64) => { const d = b64 && jpegSize(Buffer.from(b64, 'base64')); return d ? Math.max(d.w, d.h) : 0; };
 
 let pass = 0, fail = 0;
 const ok = (c, label, extra) => {
@@ -257,9 +272,18 @@ const ok = (c, label, extra) => {
   ok(rec.photoW > 0 && rec.photoH > 0, 'مقاس الصورة اتبعت للسيرفر',
      rec.photoW + '×' + rec.photoH);
 
+  // الحجم: الصورة الكبيرة لـ Drive، والصغيرة لعمود «صورة» في الجدول
+  const ph = sent[sent.length - 1].photo;
+  const bigEdge = edgeOf(ph.base64), smallEdge = edgeOf(ph.thumbBase64);
+  ok(bigEdge > 0 && bigEdge <= 1600, 'الصورة اتصغّرت لأطول ضلع 1600 أو أقل', bigEdge + 'px، ' +
+     Math.round(Buffer.from(ph.base64, 'base64').length / 1024) + ' ك.ب');
+  ok(smallEdge > 0 && smallEdge <= 800, 'ومعاها نسخة الجدول بأطول ضلع 800 أو أقل', smallEdge + 'px، ' +
+     Math.round(Buffer.from(ph.thumbBase64 || '', 'base64').length / 1024) + ' ك.ب');
+
   // الختم
-  fs.writeFileSync(OUT + '/40-stamped-range.jpg', Buffer.from(sent[sent.length - 1].photo.base64, 'base64'));
-  ok(true, 'الصورة المختومة اتحفظت', '40-stamped-range.jpg');
+  fs.writeFileSync(OUT + '/40-stamped-range.jpg', Buffer.from(ph.base64, 'base64'));
+  fs.writeFileSync(OUT + '/40-stamped-range-sheet.jpg', Buffer.from(ph.thumbBase64 || '', 'base64'));
+  ok(true, 'الصورة المختومة اتحفظت', '40-stamped-range.jpg + -sheet.jpg');
 
   // نقطة واحدة: من = إلى
   await page.waitForTimeout(600);
@@ -326,6 +350,8 @@ const ok = (c, label, extra) => {
 
   const kms = sent.slice(before).map(s => s.record.kmFrom + '→' + s.record.kmTo).join(', ');
   ok(kms === '20→24, 30→30, 41.5→45', 'البيانات وصلت صح', kms);
+  ok(sent.slice(before).every(s => edgeOf(s.photo.thumbBase64) > 0 && edgeOf(s.photo.thumbBase64) <= 800),
+     'ونسخة الجدول اتحفظت مع السجل المنتظر واترفعت معاه');
 
   console.log('');
   console.log('أخطاء الكونسول: ' + (errs.length ? errs.join(' | ') : 'لا يوجد'));

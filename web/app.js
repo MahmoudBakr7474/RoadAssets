@@ -330,10 +330,16 @@
     });
   }
 
+  /* السجل المنتظر يحمل صورته بأسماء حقوله القديمة. وما انتظر من قبل التحديث
+     ليس معه نسخة جدول، فيبنيها السيرفر من رابط الأصل. */
+  function queuedPhoto(item) {
+    return { b64: item.photoB64, type: item.photoType, thumb: item.photoThumbB64 || '' };
+  }
+
   function sendOne(item, el, btn) {
     btn.disabled = true;
     el.classList.add('sending');
-    postRecord(item.record, item.photoB64, item.photoType, item.code).then(function () {
+    postRecord(item.record, queuedPhoto(item), item.code).then(function () {
       el.classList.remove('sending');
       el.classList.add('done');
       toast(t('pendOneSent'), 'ok');
@@ -437,13 +443,15 @@
   /* authorCode: رمز من سجّل الأصل فعلاً.
      السجل المنتظر يحمل رمز صاحبه، فلو سجّل خروجاً ودخل زميله على الهاتف
      نفسه رُفع السجل باسم صاحبه الحقيقي لا باسم من يستخدم الجهاز الآن. */
-  function postRecord(rec, photoB64, photoType, authorCode) {
+  function postRecord(rec, img, authorCode) {
     var a = getAuth();
+    var photo = { base64: img.b64, name: rec.photoName, mimeType: img.type || rec.photoType };
+    if (img.thumb) photo.thumbBase64 = img.thumb;   // صورة الجدول الفعلية
     return postJson({
       action: 'record',
       code: authorCode || (a ? a.code : ''),
       record: rec,
-      photo: { base64: photoB64, name: rec.photoName, mimeType: photoType || rec.photoType },
+      photo: photo,
     }).then(function (data) {
       if (!data.ok) {
         var err = new Error(data.error || 'rejected');
@@ -971,13 +979,39 @@
     ctx.restore();
   }
 
-  /* تصغير اختياري + ختم. يرجّع base64 جاهزاً للإرسال. */
+  function canvasToJpeg(cv, quality) {
+    return new Promise(function (resolve) {
+      cv.toBlob(function (out) {
+        if (!out) return resolve(null);
+        blobToBase64(out).then(function (b64) { resolve({ b64: b64, size: out.size }); })
+          .catch(function () { resolve(null); });
+      }, 'image/jpeg', quality);
+    });
+  }
+
+  /* نسخة صغيرة تُدمج في الجدول صورةً فعلية تنزل مع Excel.
+     تُصنع من الصورة المختومة فتحمل الختم نفسه. فشلها لا يوقف شيئاً:
+     السيرفر يبني الصورة من رابط الأصل. */
+  function sheetCopy(cv) {
+    var edge = Number(CFG.PHOTO_SHEET_EDGE_PX || 0);
+    if (!edge) return Promise.resolve('');
+    var s = Math.min(1, edge / Math.max(cv.width, cv.height));
+    var sc = document.createElement('canvas');
+    sc.width = Math.max(1, Math.round(cv.width * s));
+    sc.height = Math.max(1, Math.round(cv.height * s));
+    var c = sc.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(cv, 0, 0, sc.width, sc.height);
+    return canvasToJpeg(sc, 0.85).then(function (r) { return r ? r.b64 : ''; });
+  }
+
+  /* تصغير + ختم + نسخة الجدول. يرجّع base64 جاهزاً للإرسال. */
   function renderPhoto(b64, type, rec) {
     var max = Number(CFG.PHOTO_MAX_EDGE_PX || 0);
     var stamp = CFG.PHOTO_STAMP !== false;
-    var plain = { b64: b64, type: type, size: state.photoSize };
+    var plain = { b64: b64, type: type, size: state.photoSize, thumb: '' };
 
-    if (!max && !stamp) return Promise.resolve(plain);
+    if (!max && !stamp && !Number(CFG.PHOTO_SHEET_EDGE_PX || 0)) return Promise.resolve(plain);
     if (!window.createImageBitmap || !document.createElement('canvas').toBlob) return Promise.resolve(plain);
 
     return createImageBitmap(b64ToBlob(b64, type)).then(function (bmp) {
@@ -993,15 +1027,11 @@
       if (bmp.close) bmp.close();
       if (stamp) drawStamp(ctx, w, h, rec);
 
-      return new Promise(function (resolve) {
-        cv.toBlob(function (out) {
-          if (!out) return resolve(plain);
-          blobToBase64(out).then(function (nb) {
-            // المقاس يسافر مع السجل: منه يحسب السيرفر ارتفاع الصف
-            // فتملأ الصورة الخلية بدل أن تتحشر في مستطيل ثابت
-            resolve({ b64: nb, type: 'image/jpeg', size: out.size, w: w, h: h });
-          }).catch(function () { resolve(plain); });
-        }, 'image/jpeg', 0.92);
+      return canvasToJpeg(cv, 0.92).then(function (main) {
+        if (!main) return plain;
+        return sheetCopy(cv).catch(function () { return ''; }).then(function (thumb) {
+          return { b64: main.b64, type: 'image/jpeg', size: main.size, w: w, h: h, thumb: thumb };
+        });
       });
     }).catch(function () { return plain; });
   }
@@ -1118,7 +1148,7 @@
       (items || []).forEach(function (item) {
         chain = chain.then(function () {
           if (locked) return null;
-          return postRecord(item.record, item.photoB64, item.photoType, item.code)
+          return postRecord(item.record, queuedPhoto(item), item.code)
             .then(function () { sent++; return queueDel(item.recordId); })
             .catch(function (e) { if (e && e.revoked) locked = true; });
         });
@@ -1224,7 +1254,7 @@
       if (img.w && img.h) { rec.photoW = img.w; rec.photoH = img.h; }
       btn.textContent = t('saving');
 
-      return postRecord(rec, img.b64, img.type).then(function (res) {
+      return postRecord(rec, img).then(function (res) {
         clearDraft();
         finish(t('okSaved', { n: res.row || '' }), 'ok');
       }).catch(function (err) {
@@ -1234,13 +1264,13 @@
           btn.textContent = t('save');
           return queuePut({
             recordId: rec.recordId, record: rec, code: author,
-            photoB64: img.b64, photoType: img.type, queuedAt: Date.now(),
+            photoB64: img.b64, photoType: img.type, photoThumbB64: img.thumb || '', queuedAt: Date.now(),
           }).then(function () { refreshQueueChip(); lockOut(); });
         }
         // لا اتصال: نحفظ السجل مختوماً ونرسله تلقائياً لاحقاً
         return queuePut({
           recordId: rec.recordId, record: rec, code: author,
-          photoB64: img.b64, photoType: img.type, queuedAt: Date.now(),
+          photoB64: img.b64, photoType: img.type, photoThumbB64: img.thumb || '', queuedAt: Date.now(),
         }).then(function () { return clearDraft(); })
           .then(function () { finish(t('okQueued'), 'queued'); checkStorage(); })
           .catch(function () {

@@ -40,7 +40,7 @@ var SERVER_VERSION = 8;
  * تُخزَّن داخل الورقة نفسها، فأول سجل بعد النشر يرى أن الجدول أقدم فيصلحه.
  * بذلك لا يحتاج المالك أن يفتح المحرّر ويشغّل setup بعد كل نشر.
  */
-var LAYOUT_VERSION = 10;
+var LAYOUT_VERSION = 11;
 
 /**
  * مقاس خانة الصورة — ثابت لكل الصفوف.
@@ -70,21 +70,44 @@ var PHOTO_ROW_HEIGHT = 80;
 var PHOTO_FIT = 'stretch';
 
 /**
- * صورة تملأ الخلية في عمود «الصورة»: أوضح شكل، وتتحرك مع الفرز والتصفية.
+ * صورة فعلية في عمود «صورة» — لا صيغة IMAGE.
  *
- * ثمنها أن Google يشترط رابطاً يستطيع الوصول إليه ليعرض الصورة، فتُفتح
- * مشاركة ملفات الصور على «أي شخص لديه الرابط». الرابط معرّف عشوائي طويل
- * غير مفهرس ولا يمكن تخمينه، والجدول نفسه يبقى خاصاً.
+ * الجدول يُنزَّل Excel، وExcel لا يفهم صيغة IMAGE التي تشير إلى Google: يظهر
+ * ‎#NAME?‎ أو ‎#BLOCKED!‎ مكان الصورة. والصورة «داخل الخلية» لا تنزل معه بثبات.
+ * أما الصورة العائمة فوق الخانة بمقاسها فهي جزء من الملف نفسه، فتنزل معه في
+ * Excel وPDF.
  *
- * اجعلها false إن أردت أن تبقى الصور خاصة تماماً — يبقى عمود «المعاينة»
- * والرابط يعملان كما هما.
+ * ثمنها أنها لا تتحرك مع الفرز والتصفية داخل Google Sheets.
+ * اجعلها false للرجوع إلى صيغة IMAGE: تتحرك مع الفرز، ولا تنزل مع Excel.
+ */
+var PHOTO_REAL_IMAGE = true;
+
+/**
+ * أطول ضلع للصورة المدمجة في الجدول، بالبكسل. الأصل في Drive لا يتأثر.
+ *
+ * 800 تكفي لتكبير الصورة والنظر فيها، وتُبقي ملف Excel خفيفاً (نحو 100 ك.ب
+ * للصورة). وGoogle يرفض الصورة العائمة فوق مليون بكسل، و800×600 أقل من نصفها.
+ * التطبيق يرسل هذه النسخة جاهزة (PHOTO_SHEET_EDGE_PX في config.js)، وهذا الرقم
+ * للصفوف القديمة وللهواتف التي لم تتحدّث بعد.
+ */
+var PHOTO_EMBED_EDGE = 800;
+
+/**
+ * مشاركة ملفات الصور على «أي شخص لديه الرابط».
+ *
+ * صيغة IMAGE تحتاجها لتعرض الصورة، والصورة الفعلية تحتاجها لتُبنى من رابط
+ * Google في الصفوف القديمة. الرابط معرّف عشوائي طويل غير مفهرس ولا يمكن
+ * تخمينه، والجدول نفسه يبقى خاصاً.
+ *
+ * اجعلها false إن أردت أن تبقى الصور خاصة تماماً: تبقى الصورة الفعلية من
+ * نسخة الهاتف، وتنزل الصفوف القديمة إلى مصغّرة Drive الصغيرة.
  */
 var PHOTO_IN_CELL = true;
 
 /**
  * اجعلها true إذا أردت أن يفتح رابط الصورة لأي شخص يملكه
  * (مفيد إذا كان المكتب يفتح الجدول من حساب Google آخر).
- * ملاحظة: PHOTO_IN_CELL يفعّل المشاركة ضمناً لأنه يحتاجها.
+ * ملاحظة: PHOTO_IN_CELL يفعّل المشاركة ضمناً.
  */
 var MAKE_PHOTOS_LINK_SHARED = false;
 
@@ -775,11 +798,11 @@ function photoSourceUrl(fileId) {
  *     وقد وقعنا في هذا قبلاً مع HYPERLINK.
  *   cell — صورة داخل الخلية: تحافظ على النسبة دائماً، فتصلح للقصّ والاحتواء
  *     لا للمدّ.
- *   float — صورة عائمة بمقاس الخانة بالضبط. مضمونة لأنها لا تحتاج رابطاً،
+ *   float — صورة عائمة بمقاس الخانة بالضبط: صورة فعلية تنزل مع Excel وPDF،
  *     لكنها لا تتحرك مع الفرز والتصفية. وهي ما كان ماكرو Excel القديم يفعله.
  */
 function photoModeOrder() {
-  if (!PHOTO_IN_CELL) return ['float'];
+  if (PHOTO_REAL_IMAGE || !PHOTO_IN_CELL) return ['float'];
   if (PHOTO_FIT === 'stretch') return ['formula', 'float'];
   return ['cell', 'float'];
 }
@@ -830,15 +853,42 @@ function putPhoto(sheet, row, fileId, alt, mode, blob) {
       return true;
     }
     if (mode === 'float') {
-      /* الأصل لا يصلح هنا: insertImage يرفض أي blob فوق ميجابايتين أو مليون
-         بكسل، وصورة الموبايل أضعاف ذلك. والمصغّرة تكفي: الخانة 118×74. */
-      var src = null;
-      try { src = DriveApp.getFileById(fileId).getThumbnail(); } catch (e) {}
-      sizeImage(sheet.insertImage(src || blob, COL_PHOTO, row));
+      sizeImage(insertRealImage(sheet, row, fileId, blob));
       return true;
     }
   } catch (e) { lastPhotoError = mode + ' → ' + String(e && e.message ? e.message : e); }
   return false;
+}
+
+/**
+ * الصورة العائمة من أصغر مصدر يصلح. الأصل لا يصلح أبداً: insertImage يرفض
+ * ما فوق مليون بكسل أو ميجابايتين، وصورة الهاتف أضعاف ذلك.
+ *
+ *   (1) النسخة الصغيرة التي جهّزها الهاتف، بالختم نفسه — بلا شبكة ولا انتظار
+ *   (2) رابط Google للصورة مصغّرة إلى PHOTO_EMBED_EDGE — للصفوف القديمة،
+ *       وللهاتف الذي لم يتحدّث بعد. يحتاج مشاركة الملف بالرابط
+ *   (3) مصغّرة Drive — صغيرة جداً، لكنها لا تحتاج مشاركة
+ */
+function insertRealImage(sheet, row, fileId, small) {
+  var sources = [];
+  if (small) sources.push(function () { return small; });
+  if (fileId) {
+    sources.push(function () { return embedUrl(fileId); });
+    sources.push(function () { return DriveApp.getFileById(fileId).getThumbnail(); });
+  }
+  var err = null;
+  for (var i = 0; i < sources.length; i++) {
+    try {
+      var src = sources[i]();
+      if (src) return sheet.insertImage(src, COL_PHOTO, row);
+    } catch (e) { err = e; }
+  }
+  throw err || new Error('لا مصدر للصورة');
+}
+
+/** رابط Google للصورة بأطول ضلع PHOTO_EMBED_EDGE */
+function embedUrl(fileId) {
+  return 'https://lh3.googleusercontent.com/d/' + fileId + '=s' + PHOTO_EMBED_EDGE;
 }
 
 /**
@@ -860,10 +910,11 @@ function photoCellBroken(sheet, row) {
  * الفحص يحتاج flush وهو بطيء، والمهندس في الميدان ينتظر.
  */
 function setPhotoCell(sheet, row, fileId, alt, blob) {
-  var saved = getLayoutMark(sheet, 'photoMode');
-  if (saved && putPhoto(sheet, row, fileId, alt, saved, blob)) return saved;
-
   var order = photoModeOrder();
+  var saved = getLayoutMark(sheet, 'photoMode');
+  // المحفوظة قد تكون من إعداد سابق: صيغة IMAGE لا تُكتب بعد التحوّل للصورة الفعلية
+  if (saved && order.indexOf(saved) >= 0 && putPhoto(sheet, row, fileId, alt, saved, blob)) return saved;
+
   for (var i = 0; i < order.length; i++) {
     if (!putPhoto(sheet, row, fileId, alt, order[i], blob)) continue;
     if (order[i] === 'float' || !photoCellBroken(sheet, row)) {
@@ -892,8 +943,7 @@ function attachPhoto(sheet, row, rec, photo) {
   var file = roadFolder.createFile(blob);
 
   if (PHOTO_IN_CELL || MAKE_PHOTOS_LINK_SHARED) {
-    // الصورة داخل الخلية تحتاج رابطاً يستطيع Google الوصول إليه،
-    // فالمشاركة شرط لها لا اختيار.
+    // صيغة IMAGE والصفوف القديمة تحتاج رابطاً يستطيع Google الوصول إليه
     try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
   }
 
@@ -901,8 +951,12 @@ function attachPhoto(sheet, row, rec, photo) {
          أن تكون رابطاً في الوقت نفسه — قيد في Google Sheets. */
   setLink(sheet.getRange(row, COL_LINK), 'افتح الصورة الأصلية', file.getUrl());
 
-  // (3) الصورة في خانتها
-  setPhotoCell(sheet, row, file.getId(), buildPhotoName(rec, photo), blob);
+  // (3) الصورة في خانتها — من النسخة الصغيرة التي أرسلها الهاتف إن وُجدت
+  var small = photo.thumbBase64
+    ? Utilities.newBlob(Utilities.base64Decode(photo.thumbBase64), 'image/jpeg',
+        'sheet-' + buildPhotoName(rec, photo))
+    : null;
+  setPhotoCell(sheet, row, file.getId(), buildPhotoName(rec, photo), small);
 
   return file.getId();
 }
