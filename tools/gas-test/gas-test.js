@@ -406,6 +406,12 @@ ok(g.photos && g.photos.formulas === 0 && g.photos.images > 0,
    'والجرد بيقول: صفر صيغ', JSON.stringify(g.photos));
 ok(doGet().photos === undefined, 'والجرد بس لما يتطلب — doGet بيتنادى مع كل دخول للتطبيق');
 
+// حجم آخر صورة في Drive: الدليل إن الموبايل بيصغّر فعلاً
+const big = Buffer.alloc(420 * 1024, 7).toString('base64');
+real('real-size', { base64: big, thumbBase64: THUMB });
+g = doGet({ diag: '1' });
+ok(g.photos.lastPhotoKB === 420, 'الجرد بيقول حجم آخر صورة في Drive', g.photos.lastPhotoKB + ' ك.ب');
+
 console.log('');
 console.log('=== 6و) حالات السجل ===');
 

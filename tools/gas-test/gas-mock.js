@@ -144,6 +144,7 @@ function makeEnv(log) {
       Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 },
       getRootFolder: () => mkFolder('root'),
       getFileById: (id) => ({ getBlob: () => files[id] || { name: id },
+        getSize: () => (files[id] && files[id].bytes ? files[id].bytes.length : 0),
         getThumbnail: () => ({ name: 'thumb-' + id, thumb: true }) }),
     },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },

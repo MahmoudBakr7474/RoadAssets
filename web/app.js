@@ -91,12 +91,16 @@
     assetType: '',
     condition: '',
     accuracy: null,
-    photoB64: '',      // الصورة الأصلية كما التقطت (قبل الختم)
+    photoB64: '',      // الصورة مصغّرة بلا ختم — هي ما تحفظه المسودة
     photoName: '',
     photoType: '',
-    photoSize: 0,
+    photoSize: 0,      // حجم photoB64
+    photoOrigSize: 0,  // حجم الملف كما التقطه الهاتف — للعرض فقط
+    photoFile: null,   // الملف الأصلي في الذاكرة: منه يُختم بضغطة واحدة. لا يُحفظ
+    photoBusy: null,   // وعد التصغير الجاري
     photoUrl: '',
   };
+  var photoSeq = 0;
 
   function loadSticky() {
     try { return JSON.parse(localStorage.getItem(STICKY_KEY) || '{}'); } catch (e) { return {}; }
@@ -394,6 +398,7 @@
       photoName: state.photoName,
       photoType: state.photoType,
       photoSize: state.photoSize,
+      photoOrigSize: state.photoOrigSize,
     };
   }
 
@@ -903,7 +908,8 @@
 
   /* ------------------------------------------------------------
      الصورة
-     نقرأ البايتات لحظة الاختيار (لتُحفظ في المسودة فوراً)،
+     نصغّرها لحظة الاختيار — فتُحفظ في المسودة صغيرة ويرى المهندس حجمها
+     الحقيقي، لا 3-4 م.ب كما التقطها الهاتف —
      ونطبع البيانات عليها لحظة الحفظ (حتى تحمل الإحداثيات النهائية).
      ------------------------------------------------------------ */
   function onPhotoPicked(file) {
@@ -916,24 +922,66 @@
     $('photoPreview').classList.remove('is-hidden');
     clearError('photo');
 
+    var pick = ++photoSeq;      // صورة ثانية قبل أن تنتهي الأولى: الأخيرة تكسب
     state.photoName = file.name || 'photo.jpg';
-    state.photoType = file.type || 'image/jpeg';
-    state.photoSize = file.size;
+    state.photoFile = file;
+    state.photoOrigSize = file.size;
+    state.photoB64 = '';
 
-    blobToBase64(file).then(function (b64) {
-      state.photoB64 = b64;
-      $('photoInfo').textContent = human(state.photoSize);
+    var busy = shrinkPhoto(file).then(function (small) {
+      if (small) return { b64: small.b64, size: small.size, type: 'image/jpeg' };
+      return blobToBase64(file).then(function (b64) {
+        return { b64: b64, size: file.size, type: file.type || 'image/jpeg' };
+      });
+    }).then(function (r) {
+      if (pick !== photoSeq) return;
+      state.photoB64 = r.b64; state.photoSize = r.size; state.photoType = r.type;
+      $('photoInfo').textContent = photoSizeLabel();
       saveDraft(true);
     }).catch(function () {
+      if (pick !== photoSeq) return;
       $('photoInfo').textContent = t('photoFail');
-      state.photoB64 = '';
+      state.photoB64 = ''; state.photoFile = null;
+    }).then(function () {
+      if (state.photoBusy === busy) state.photoBusy = null;
     });
+    state.photoBusy = busy;
+  }
+
+  /* «صُغّرت من 3.4 MB إلى 420 KB» — بكلمات لا بسهم: الأرقام لاتينية والسطر
+     عربي، فالسهم بينهما ينقلب في العرض ويوحي بالعكس */
+  function photoSizeLabel() {
+    var from = state.photoOrigSize, to = state.photoSize;
+    if (from && to && from > to * 1.1) return t('photoShrunk', { from: human(from), to: human(to) });
+    return human(to);
+  }
+
+  /* تصغير بلا ختم إلى PHOTO_MAX_EDGE_PX. يرجّع null إن لم يلزم أو لم يمكن،
+     فتبقى الصورة كما هي — لا تُفقد صورة بسبب متصفح قديم. */
+  function shrinkPhoto(blob) {
+    var max = Number(CFG.PHOTO_MAX_EDGE_PX || 0);
+    if (!max || !window.createImageBitmap || !document.createElement('canvas').toBlob) return Promise.resolve(null);
+    return createImageBitmap(blob).then(function (bmp) {
+      var longEdge = Math.max(bmp.width, bmp.height);
+      if (longEdge <= max) { if (bmp.close) bmp.close(); return null; }
+      var s = max / longEdge;
+      var cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * s);
+      cv.height = Math.round(bmp.height * s);
+      var ctx = cv.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+      if (bmp.close) bmp.close();
+      return canvasToJpeg(cv, 0.92);
+    }).catch(function () { return null; });
   }
 
   function clearPhoto() {
     if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);
+    photoSeq++;                 // تصغير جارٍ لصورة أُزيلت لا يعيدها
     state.photoB64 = ''; state.photoName = ''; state.photoType = '';
-    state.photoSize = 0; state.photoUrl = '';
+    state.photoSize = 0; state.photoOrigSize = 0; state.photoFile = null;
+    state.photoBusy = null; state.photoUrl = '';
     $('photoImg').removeAttribute('src');
     $('photoPreview').classList.add('is-hidden');
     $('photoCamera').value = '';
@@ -1005,16 +1053,19 @@
     return canvasToJpeg(sc, 0.85).then(function (r) { return r ? r.b64 : ''; });
   }
 
-  /* تصغير + ختم + نسخة الجدول. يرجّع base64 جاهزاً للإرسال. */
-  function renderPhoto(b64, type, rec) {
+  /* تصغير + ختم + نسخة الجدول. يرجّع base64 جاهزاً للإرسال.
+     المصدر الملف الأصلي إن بقي في الذاكرة: يُصغَّر ويُختم بضغطة JPEG واحدة،
+     فلا تُضغط الصورة مرتين. وبعد إغلاق التطبيق واستعادة المسودة: من المصغّرة. */
+  function renderPhoto(rec) {
     var max = Number(CFG.PHOTO_MAX_EDGE_PX || 0);
     var stamp = CFG.PHOTO_STAMP !== false;
-    var plain = { b64: b64, type: type, size: state.photoSize, thumb: '' };
+    var plain = { b64: state.photoB64, type: state.photoType, size: state.photoSize, thumb: '' };
 
     if (!max && !stamp && !Number(CFG.PHOTO_SHEET_EDGE_PX || 0)) return Promise.resolve(plain);
     if (!window.createImageBitmap || !document.createElement('canvas').toBlob) return Promise.resolve(plain);
 
-    return createImageBitmap(b64ToBlob(b64, type)).then(function (bmp) {
+    var src = state.photoFile || b64ToBlob(state.photoB64, state.photoType);
+    return createImageBitmap(src).then(function (bmp) {
       var w = bmp.width, h = bmp.height;
       if (max) {
         var longEdge = Math.max(w, h);
@@ -1023,6 +1074,7 @@
       var cv = document.createElement('canvas');
       cv.width = w; cv.height = h;
       var ctx = cv.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(bmp, 0, 0, w, h);
       if (bmp.close) bmp.close();
       if (stamp) drawStamp(ctx, w, h, rec);
@@ -1219,6 +1271,14 @@
   function onSubmit(ev) {
     ev.preventDefault();
 
+    // الصورة ما زالت تُصغَّر: ننتظرها بدل أن نقول «أضف صورة» وهي ظاهرة أمامه
+    if (state.photoBusy) {
+      var btnWait = $('saveBtn');
+      btnWait.disabled = true;
+      state.photoBusy.then(function () { btnWait.disabled = false; onSubmit(ev); });
+      return;
+    }
+
     if (!CFG.ENDPOINT || CFG.ENDPOINT.indexOf('http') !== 0) {
       toast(t('noEndpoint'), 'error', 5000);
       return;
@@ -1249,7 +1309,7 @@
 
     // نطبع البيانات على الصورة أولاً، ثم نرسل أو نضع في الطابور.
     // الترتيب مهم: السجل المنتظر يجب أن يكون مختوماً بالفعل.
-    renderPhoto(state.photoB64, state.photoType, rec).then(function (img) {
+    renderPhoto(rec).then(function (img) {
       rec.photoSize = img.size || rec.photoSize;
       if (img.w && img.h) { rec.photoW = img.w; rec.photoH = img.h; }
       btn.textContent = t('saving');
@@ -1308,8 +1368,9 @@
         state.photoName = d.photoName || 'photo.jpg';
         state.photoType = d.photoType || 'image/jpeg';
         state.photoSize = d.photoSize || 0;
+        state.photoOrigSize = d.photoOrigSize || 0;
         $('photoImg').src = 'data:' + state.photoType + ';base64,' + d.photoB64;
-        $('photoInfo').textContent = human(state.photoSize);
+        $('photoInfo').textContent = photoSizeLabel();
         $('photoPreview').classList.remove('is-hidden');
       }
       return true;

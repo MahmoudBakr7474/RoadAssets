@@ -231,9 +231,12 @@ function upgradeLayoutNow(sheet) {
   }
 }
 
-/** ما في عمود الصورة: صور فعلية، وصيغ، ونص احتياطي، وخانات فارغة */
+/**
+ * ما في عمود الصورة: صور فعلية، وصيغ، ونص احتياطي، وخانات فارغة.
+ * وحجم آخر صورة في Drive — منه يُعرف أن الهاتف يصغّر الصور فعلاً.
+ */
 function photoCensus(sheet) {
-  var c = { images: 0, formulas: 0, text: 0, empty: 0 };
+  var c = { images: 0, formulas: 0, text: 0, empty: 0, lastPhotoKB: 0 };
   var last = sheet.getLastRow();
   if (last < 2) return c;
   var withImage = {};
@@ -250,6 +253,15 @@ function photoCensus(sheet) {
     else if (String(values[r][0])) c.text++;
     else c.empty++;
   }
+  try {
+    var links = sheet.getRange(2, COL_LINK, last - 1, 1).getRichTextValues();
+    for (var k = links.length - 1; k >= 0; k--) {
+      var id = driveIdFromUrl(links[k][0] ? links[k][0].getLinkUrl() : '');
+      if (!id) continue;
+      c.lastPhotoKB = Math.round(DriveApp.getFileById(id).getSize() / 1024);
+      break;
+    }
+  } catch (e) {}
   return c;
 }
 

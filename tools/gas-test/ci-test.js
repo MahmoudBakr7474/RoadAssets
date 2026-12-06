@@ -23,7 +23,7 @@ const ok = (c, l, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + l + (!c && x ?
 
 // ---------------- خادم /exec محلي ----------------
 const DONE = { ok: true, version: SERVER_VERSION, layout: '11/11', rows: 12345,
-  photos: { images: 6, formulas: 0, text: 0, empty: 0 } };
+  photos: { images: 6, formulas: 0, text: 0, empty: 0, lastPhotoKB: 431 } };
 let liveReply = DONE;
 let liveQueue = [];           // ردود متتالية قبل الرجوع إلى liveReply
 const liveUrls = [];
@@ -176,6 +176,7 @@ function codeWithChanges() {
     let r = await run('deploy', seed());
     ok(r.code === 0 && !/لم يكتمل/.test(r.out), 'ينتظر لحد ما الجدول يتحوّل', r.out);
     ok(/6 صورة فعلية، 0 صيغة IMAGE/.test(r.out), 'ويعلن الجرد: صفر صيغ', r.out);
+    ok(/آخر صورة في Drive: 431 ك\.ب/.test(r.out), 'وحجم آخر صورة في Drive', r.out);
     ok(liveUrls.length === 2 && liveUrls.every((u) => /[?&]diag=1/.test(u)),
       'بيطلب الجرد في كل مرة', liveUrls.join(' '));
 

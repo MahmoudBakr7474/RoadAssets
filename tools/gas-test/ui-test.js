@@ -296,6 +296,72 @@ const ok = (c, label, extra) => {
   ok(pt.kmFrom === 12.5 && pt.kmTo === 12.5, 'أصل نقطي: من = إلى مقبولة');
   fs.writeFileSync(OUT + '/41-stamped-point.jpg', Buffer.from(sent[sent.length - 1].photo.base64, 'base64'));
 
+  // ---------- 2ب) التصغير لحظة الاختيار ----------
+  console.log('');
+  console.log('=== 2ب) التصغير لحظة الاختيار ===');
+  const origKB = Math.round(fs.statSync(PHOTO).size / 1024);
+  await page.waitForTimeout(600);
+  await fillBase();
+  await page.fill('#kmFrom', '50');
+  await page.fill('#kmTo', '51');
+  await page.waitForTimeout(700);           // المسودة تُحفظ بعد 400ms من آخر كتابة
+  const info = (await page.textContent('#photoInfo')).trim();
+  const m = info.match(/صُغّرت من (.+) إلى ([\d.]+) KB/);
+  ok(origKB < 1024 || !!m, 'تحت الصورة الحجم بعد التصغير مش الأصل', info + ' (الأصل ' + origKB + ' ك.ب)');
+  ok(origKB < 1024 || (m && Number(m[2]) < 600), 'والحجم المعروض أقل من 600 ك.ب', m ? m[2] + ' KB' : '—');
+
+  const draft = await page.evaluate(() => new Promise(res => {
+    const rq = indexedDB.open('road-assets', 1);
+    rq.onsuccess = () => {
+      const g = rq.result.transaction('draft').objectStore('draft').get('current');
+      g.onsuccess = () => res(g.result || null);
+    };
+    rq.onerror = () => res(null);
+  }));
+  ok(!!draft && edgeOf(draft.photoB64) > 0 && edgeOf(draft.photoB64) <= 1600,
+     'المسودة على الموبايل شايلة المصغّرة', draft ? edgeOf(draft.photoB64) + 'px، ' +
+     Math.round(Buffer.from(draft.photoB64, 'base64').length / 1024) + ' ك.ب' : '—');
+
+  // التطبيق اتقفل (iOS بيعمل كده مع الكاميرا) ورجع: الصورة من المسودة الصغيرة
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForFunction(() => /KB|MB/.test(document.getElementById('photoInfo').textContent));
+  ok((await page.textContent('#photoInfo')).trim() === info, 'بعد إعادة الفتح: نفس الصورة ونفس الحجم',
+     (await page.textContent('#photoInfo')).trim());
+  let n0 = sent.length;
+  await page.click('#saveBtn');
+  const errsOnScreen = () => page.evaluate(() => Array.from(document.querySelectorAll('[id^="err-"], .toast, #toast'))
+    .map(e => (e.id || e.className) + ': ' + e.textContent.trim()).filter(x => !/: $/.test(x)).join(' | '));
+  ok(await waitSent(n0 + 1), 'والحفظ من المسودة شغّال', await errsOnScreen());
+  ok(sent[sent.length - 1].record.kmFrom === 50, 'والسجل هو اللي اتسجّل قبل الإغلاق',
+     sent[sent.length - 1].record.kmFrom);
+  const fromDraft = sent[sent.length - 1].photo;
+  ok(edgeOf(fromDraft.base64) <= 1600 && edgeOf(fromDraft.thumbBase64) <= 800 && edgeOf(fromDraft.thumbBase64) > 0,
+     'ومختومة بنفس المقاسات', edgeOf(fromDraft.base64) + 'px + ' + edgeOf(fromDraft.thumbBase64) + 'px');
+
+  // حفظ قبل ما التصغير يخلص: يستنى، مايقولش «أضف صورة»
+  await page.waitForTimeout(600);
+  await fillBase();
+  await page.fill('#kmFrom', '60');
+  await page.fill('#kmTo', '61');
+  n0 = sent.length;
+  // موبايل بطيء: فك الصورة بياخد ثانيتين، فالضغطة بتيجي والتصغير لسه شغّال
+  await page.evaluate(() => {
+    const real = window.createImageBitmap.bind(window);
+    window.__slowBitmap = real;
+    window.createImageBitmap = (b) => new Promise(r => setTimeout(r, 2000)).then(() => real(b));
+  });
+  // من الكاميرا: نفس الملف في نفس الخانة مابيعملش change، فالصورة ماكانتش بتتختار أصلاً
+  await page.setInputFiles('#photoCamera', PHOTO);
+  await page.click('#saveBtn');
+  const busyInfo = (await page.textContent('#photoInfo')).trim();
+  ok(await waitSent(n0 + 1), 'حفظ والصورة لسه بتتصغّر: استنى وبعت', await errsOnScreen());
+  ok(sent[sent.length - 1].record.kmFrom === 60 && edgeOf(sent[sent.length - 1].photo.base64) <= 1600,
+     'وبالصورة المصغّرة', edgeOf(sent[sent.length - 1].photo.base64) + 'px');
+  ok(!(await page.textContent('#err-photo')).trim(), 'من غير رسالة «أضف صورة»',
+     (await page.textContent('#err-photo')).trim());
+  ok(/تجهيز/.test(busyInfo), 'والضغطة جت فعلاً والتصغير شغّال', busyInfo);
+  await page.evaluate(() => { window.createImageBitmap = window.__slowBitmap; });
+
   // ---------- 3) الأوفلاين ----------
   console.log('');
   console.log('=== 3) الأوفلاين ===');

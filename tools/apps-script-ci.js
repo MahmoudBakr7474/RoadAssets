@@ -237,7 +237,8 @@ function census(p) {
   const c = p.photos;
   if (!c) return '';
   return 'عمود الصورة: ' + c.images + ' صورة فعلية، ' + c.formulas + ' صيغة IMAGE، ' +
-    c.text + ' نص بدل الصورة، ' + c.empty + ' فارغة';
+    c.text + ' نص بدل الصورة، ' + c.empty + ' فارغة' +
+    (c.lastPhotoKB ? '\nآخر صورة في Drive: ' + c.lastPhotoKB + ' ك.ب' : '');
 }
 
 function liveLine(p) {
