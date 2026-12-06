@@ -1,0 +1,44 @@
+name: Apps Script — نشر
+
+# كل دمج في main يلمس apps-script/ يُنشر على النشر نفسه الذي يخاطبه التطبيق:
+# معرّفه من ENDPOINT في web/config.js، فرابط /exec لا يتغيّر أبداً.
+# وزر «Run workflow» في تبويب Actions للنشر يدوياً.
+#
+# الاعتماد: السر CLASPRC_JSON = محتوى ~/.clasprc.json من جهاز سجّل فيه clasp login.
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps-script/**']
+  workflow_dispatch:
+
+# نشران لا يتسابقان على النسخة نفسها
+concurrency:
+  group: apps-script-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Code.gs لا يصل إلى الخادم الحيّ إن فشل في المحاكي
+      - name: اختبار Code.gs في المحاكي
+        run: node tools/gas-test/gas-test.js
+
+      - name: تثبيت clasp
+        run: npm install -g @google/clasp@3.4.1
+
+      - name: نشر وتحقق
+        run: node tools/apps-script-ci.js deploy
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}

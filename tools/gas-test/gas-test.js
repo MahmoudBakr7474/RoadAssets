@@ -4,7 +4,7 @@ const { makeEnv } = require('./gas-mock.js');
 const log = [];
 const { env, book, mails } = makeEnv(log);
 const ctx = vm.createContext(Object.assign({ console }, env));
-vm.runInContext(fs.readFileSync('D:/RoadAssets/apps-script/Code.gs', 'utf8'), ctx, { filename: 'Code.gs' });
+vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', 'Code.gs'), 'utf8'), ctx, { filename: 'Code.gs' });
 
 const call = (fn, ...a) => vm.runInContext(fn, ctx).apply(null, a);
 const post = (obj) => {
