@@ -1,7 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
 
-  "//": "التطبيق داخل web/ لا في جذر المستودع. فيرسل لا يحترم outputDirectory إلا إذا وُجد أمر بناء، فنعطيه أمراً صورياً لا يفعل شيئاً — الملفات ثابتة أصلاً ولا تحتاج بناء.",
   "buildCommand": "echo \"static site — nothing to build\"",
   "outputDirectory": "web",
   "installCommand": "echo \"no dependencies\"",
