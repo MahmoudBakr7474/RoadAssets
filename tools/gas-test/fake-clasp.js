@@ -6,6 +6,8 @@
 //     head: {...}, calls: [] }
 // FAKE_FAIL=<نص>        كل أمر يفشل بهذا النص على stderr (مثل invalid_grant)
 // FAKE_NO_UPDATE=1      update-deployment ينشئ نسخة ولا يحرّك النشر إليها
+// FAKE_LIST_LAG=<n>     بعد update-deployment تبقى القائمة على النسخة القديمة n مرة،
+//                       كما رأيناها من Google في أول نشر حقيقي
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -46,9 +48,16 @@ function readLocal(dir) {
 }
 
 switch (cmd) {
-  case 'list-deployments':
-    out(state.deployments);
+  case 'list-deployments': {
+    let list = state.deployments;
+    if (state.lag && state.lag.left > 0) {
+      state.lag.left--;
+      save();
+      list = list.map((d) => d.deploymentId === state.lag.id ? Object.assign({}, d, { versionNumber: state.lag.old }) : d);
+    }
+    out(list);
     break;
+  }
   case 'pull': {
     const v = opt('--versionNumber');
     const files = v ? state.versions[v] : state.head;
@@ -70,6 +79,7 @@ switch (cmd) {
     const n = Math.max(0, ...Object.keys(state.versions).map(Number)) + 1;
     state.versions[n] = Object.assign({}, state.head);
     const desc = opt('--description') || '';
+    if (process.env.FAKE_LIST_LAG) state.lag = { id, old: d.versionNumber, left: Number(process.env.FAKE_LIST_LAG) };
     if (!process.env.FAKE_NO_UPDATE) { d.versionNumber = n; d.description = desc; }
     save();
     out({ deploymentId: id, versionNumber: n, description: desc });

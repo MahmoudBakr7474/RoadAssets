@@ -50,7 +50,7 @@ function run(mode, stateFile, env) {
     const e = Object.assign({}, process.env, {
       CLASP_BIN: FAKE, FAKE_STATE: stateFile, CLASPRC_JSON: SECRET,
       PROBE_URL: 'http://127.0.0.1:' + server.address().port + '/exec',
-      PROBE_TRIES: '2', PROBE_WAIT_MS: '20',
+      PROBE_TRIES: '2', PROBE_WAIT_MS: '20', LIST_TRIES: '3', LIST_WAIT_MS: '20',
     }, env || {});
     delete e.GITHUB_ACTIONS; delete e.GITHUB_STEP_SUMMARY;
     for (const k of Object.keys(env || {})) if (env[k] === undefined) delete e[k];
@@ -147,6 +147,10 @@ function codeWithChanges() {
     st = seed();
     r = await run('deploy', st, { FAKE_NO_UPDATE: '1' });
     ok(r.code === 1 && /النشر لم يتحدّث/.test(r.out), 'النسخة أُنشئت والنشر لم يتحرك → فشل', r.out);
+
+    st = seed();
+    r = await run('deploy', st, { FAKE_LIST_LAG: '2' });
+    ok(r.code === 0 && /7 ← 8/.test(r.out), 'قائمة Google متأخرة مرتين → ينتظرها وينجح', r.out);
 
     liveReply = { ok: true, version: SERVER_VERSION - 1, layout: 'x/9' };
     st = seed();

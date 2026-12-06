@@ -1,6 +1,6 @@
 name: Apps Script — نشر
 
-# كل دمج في main يلمس apps-script/ يُنشر على النشر نفسه الذي يخاطبه التطبيق:
+# كل دمج في main يلمس apps-script/ (أو أداة النشر نفسها) يُنشر على النشر نفسه الذي يخاطبه التطبيق:
 # معرّفه من ENDPOINT في web/config.js، فرابط /exec لا يتغيّر أبداً.
 # وزر «Run workflow» في تبويب Actions للنشر يدوياً.
 #
@@ -9,7 +9,11 @@ name: Apps Script — نشر
 on:
   push:
     branches: [main]
-    paths: ['apps-script/**']
+    paths:
+      - 'apps-script/**'
+      # تعديل أداة النشر يُجرَّب بنشر حقيقي فوراً، لا مع أول تعديل في الكود
+      - 'tools/apps-script-ci.js'
+      - '.github/workflows/apps-script-deploy.yml'
   workflow_dispatch:
 
 # نشران لا يتسابقان على النسخة نفسها

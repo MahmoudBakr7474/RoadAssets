@@ -24,6 +24,10 @@ const CLASP = process.env.CLASP_BIN || 'clasp';
 const PROBE_URL = process.env.PROBE_URL || '';
 const PROBE_TRIES = Number(process.env.PROBE_TRIES || 6);
 const PROBE_WAIT_MS = Number(process.env.PROBE_WAIT_MS || 10000);
+// قائمة النشرات تتأخر عن التحديث: أول نشر حقيقي رآها على النسخة السابقة
+// لحظة أن أكّد update-deployment الجديدة
+const LIST_TRIES = Number(process.env.LIST_TRIES || 9);
+const LIST_WAIT_MS = Number(process.env.LIST_WAIT_MS || 10000);
 
 // ---------------- مخرجات تُقرأ من واجهة GitHub ومن الـ API ----------------
 
@@ -263,10 +267,16 @@ async function deploy(cfg) {
   const version = res && res.versionNumber;
   if (!version) fail('رد غير متوقع من clasp', 'update-deployment لم يُرجع رقم نسخة');
 
-  // التحقق ١: النشر نفسه صار على النسخة الجديدة
-  const after = findDeployment(cfg);
+  // التحقق ١: النشر نفسه صار على النسخة الجديدة — ننتظر القائمة قبل الحكم
+  let after;
+  for (let i = 0; i < LIST_TRIES; i++) {
+    after = findDeployment(cfg);
+    if (after.versionNumber === version) break;
+    if (i < LIST_TRIES - 1) await sleep(LIST_WAIT_MS);
+  }
   if (after.versionNumber !== version) {
-    fail('النشر لم يتحدّث', 'المتوقع النسخة ' + version + ' والموجود ' + after.versionNumber);
+    fail('النشر لم يتحدّث', 'المتوقع النسخة ' + version + ' والموجود ' + after.versionNumber +
+      ' بعد ' + Math.round(LIST_TRIES * LIST_WAIT_MS / 1000) + ' ثانية');
   }
   // التحقق ٢: محتوى النسخة الجديدة = الريبو حرفياً
   const cmp = compare(pull(cfg, version));
