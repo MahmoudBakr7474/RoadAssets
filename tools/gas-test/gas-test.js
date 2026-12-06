@@ -381,6 +381,31 @@ ok(migrated.length === 1 && migrated[0].src === 'https://lh3.googleusercontent.c
    migrated[0] && String(migrated[0].src));
 ok(getMark(recs, 'photoLayout') === '11', 'والعلامة اتحدّثت فالتحويل مابيتكررش', getMark(recs, 'photoLayout'));
 
+// من غير ما حد يسجّل: فتح رابط /exec بعد النشر بيحوّل الجدول — ده اللي اتنسى أول مرة
+const doGet = (q) => JSON.parse(vm.runInContext('doGet', ctx)({ parameter: q || {} }).getContent());
+const formulaRow2 = recs.getLastRow() + 1;
+recs.getRange(formulaRow2, 1).setValue(formulaRow2 - 1);
+recs.getRange(formulaRow2, COL_LINK).setRichTextValue(
+  env.SpreadsheetApp.newRichTextValue().setText('افتح الصورة الأصلية')
+    .setLinkUrl('https://drive.google.com/file/d/FAKEDRIVEID66666/view').build());
+recs.getRange(formulaRow2, COL_PHOTO).setFormula('=IMAGE("https://lh3.googleusercontent.com/d/FAKEDRIVEID66666", 2)');
+setMark(recs, 'photoLayout', '10');
+
+env.lockBusy = true;                                      // سجل بيتكتب دلوقتي
+let g = doGet({ diag: '1' });
+env.lockBusy = false;
+ok(g.ok === true && g.layout === '10/11' && g.photos.formulas === 1,
+   'وسجل شغّال ماسك القفل: doGet مابيستناش ولا بيلمس الجدول', g.layout + '، صيغ ' + g.photos.formulas);
+
+g = doGet({ diag: '1' });
+ok(g.layout === '11/11', 'doGet لوحده حوّل الجدول بعد النشر', g.layout);
+ok(recs.getRange(formulaRow2, COL_PHOTO).getValue() === '' &&
+   recs.getImages().some(i => i.r === formulaRow2 && i.src === 'https://lh3.googleusercontent.com/d/FAKEDRIVEID66666=s800'),
+   'والصف اللي كان صيغة بقى صورة فعلية');
+ok(g.photos && g.photos.formulas === 0 && g.photos.images > 0,
+   'والجرد بيقول: صفر صيغ', JSON.stringify(g.photos));
+ok(doGet().photos === undefined, 'والجرد بس لما يتطلب — doGet بيتنادى مع كل دخول للتطبيق');
+
 console.log('');
 console.log('=== 6و) حالات السجل ===');
 

@@ -209,17 +209,40 @@ function compare(remote) {
 // ---------------- الرابط الحيّ ----------------
 
 async function probe(cfg) {
-  const url = PROBE_URL || cfg.endpoint;
+  const base = PROBE_URL || cfg.endpoint;
+  // diag: جرد عمود الصورة. والطلب نفسه يُكمل تحويل الجدول إن كان أقدم من الكود
+  const url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'diag=1';
   try {
-    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30000) });
+    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(60000) });
     const text = await res.text();
     let j;
     try { j = JSON.parse(text); } catch (e) { return { error: 'HTTP ' + res.status + ' — الرد ليس JSON' }; }
-    // version و layout فقط — عدد الصفوف وغيره لا مكان له في سجل عام
-    return { ok: !!j.ok, version: j.version, layout: j.layout };
+    // لا عدد الصفوف ولا معرّفات الملفات في سجل عام: الخطأ يُطبع بلا معرّفات
+    return {
+      ok: !!j.ok, version: j.version, layout: j.layout, photos: j.photos || null,
+      photoError: String(j.photoError || '').replace(/[A-Za-z0-9_-]{20,}/g, '…').slice(0, 300),
+    };
   } catch (e) {
     return { error: e.message };
   }
+}
+
+/** «10/11» تعني: الجدول على شكل النسخة 10 والكود 11 — لم يكتمل تحويله */
+function layoutDone(p) {
+  const m = String(p.layout || '').match(/^(\d+)\/(\d+)$/);
+  return !!m && m[1] === m[2];
+}
+
+function census(p) {
+  const c = p.photos;
+  if (!c) return '';
+  return 'عمود الصورة: ' + c.images + ' صورة فعلية، ' + c.formulas + ' صيغة IMAGE، ' +
+    c.text + ' نص بدل الصورة، ' + c.empty + ' فارغة';
+}
+
+function liveLine(p) {
+  return 'version ' + p.version + '، layout ' + p.layout + (p.photos ? '\n' + census(p) : '') +
+    (p.photoError ? '\nآخر خطأ صورة: ' + p.photoError : '');
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -241,8 +264,8 @@ async function check(cfg) {
 
   const p = await probe(cfg);
   if (p.error) annotate('warning', 'الرابط الحي لم يرد', p.error);
-  else annotate(p.version === cfg.serverVersion ? 'notice' : 'warning', 'الرابط الحي',
-    'version ' + p.version + ' (الريبو ' + cfg.serverVersion + ')، layout ' + p.layout);
+  else annotate(p.version === cfg.serverVersion && layoutDone(p) && !p.photoError ? 'notice' : 'warning',
+    'الرابط الحي', '(الريبو ' + cfg.serverVersion + ') ' + liveLine(p));
 
   summary([
     '### فحص Apps Script',
@@ -251,7 +274,7 @@ async function check(cfg) {
     '| النشر | `' + cfg.deploymentId.slice(0, 12) + '…` على النسخة ' + d.versionNumber + ' |',
     '| المنشور مقابل الريبو | ' + (live.same ? '✅ مطابق' : '⚠️ ' + live.lines.join('<br>')) + ' |',
     '| المحرّر مقابل الريبو | ' + (head.same ? '✅ مطابق' : '⚠️ ' + head.lines.join('<br>')) + ' |',
-    '| الرابط الحي | ' + (p.error ? '⚠️ ' + p.error : 'version ' + p.version + '، layout ' + p.layout) + ' |',
+    '| الرابط الحي | ' + (p.error ? '⚠️ ' + p.error : liveLine(p).replace(/\n/g, '<br>')) + ' |',
   ].join('\n'));
 }
 
@@ -282,11 +305,12 @@ async function deploy(cfg) {
   const cmp = compare(pull(cfg, version));
   if (!cmp.same) fail('النسخة المنشورة لا تطابق الريبو', cmp.lines.join('\n'));
 
-  // التحقق ٣: الرابط الذي يفتحه التطبيق يرد بنسخة الخادم الصحيحة
+  // التحقق ٣: الرابط الذي يفتحه التطبيق يرد بنسخة الخادم الصحيحة،
+  // والجدول اكتمل تحويله إلى شكل النسخة الجديدة (كل طلب يُكمل جزءاً منه)
   let p;
   for (let i = 0; i < PROBE_TRIES; i++) {
     p = await probe(cfg);
-    if (!p.error && p.ok && p.version === cfg.serverVersion) break;
+    if (!p.error && p.ok && p.version === cfg.serverVersion && layoutDone(p)) break;
     if (i < PROBE_TRIES - 1) await sleep(PROBE_WAIT_MS);
   }
   if (p.error || !p.ok || p.version !== cfg.serverVersion) {
@@ -294,10 +318,15 @@ async function deploy(cfg) {
       'النسخة ' + version + ' على النشر الصحيح، لكن /exec ' +
       (p.error ? 'لم يرد: ' + p.error : 'يرد بـ version ' + p.version + ' والمتوقع ' + cfg.serverVersion));
   }
+  if (!layoutDone(p)) {
+    annotate('warning', 'الجدول لم يكتمل تحويله', 'الكود منشور، والجدول ما زال على شكل أقدم. ' +
+      'يكتمل مع كل فتح للتطبيق أو سجل جديد، أو من القائمة «إصلاح مقاس الصور».\n' + liveLine(p));
+  }
+  if (p.photoError) annotate('warning', 'خطأ في بناء صورة', p.photoError);
 
   annotate('notice', 'تم النشر والتحقق',
     'النسخة ' + before.versionNumber + ' ← ' + version + ' — ' + description +
-    '\nالمحتوى مطابق للريبو، والرابط الحي يرد بـ version ' + p.version + '، layout ' + p.layout);
+    '\nالمحتوى مطابق للريبو، والرابط الحي يرد: ' + liveLine(p));
   summary([
     '### ✅ تم نشر Apps Script',
     '',
@@ -305,7 +334,7 @@ async function deploy(cfg) {
     '| النسخة | ' + before.versionNumber + ' ← **' + version + '** |',
     '| الوصف | ' + description + ' |',
     '| المحتوى | مطابق للريبو |',
-    '| الرابط الحي | version ' + p.version + '، layout ' + p.layout + ' |',
+    '| الرابط الحي | ' + liveLine(p).replace(/\n/g, '<br>') + ' |',
   ].join('\n'));
 }
 

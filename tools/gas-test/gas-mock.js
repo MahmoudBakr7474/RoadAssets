@@ -40,6 +40,7 @@ function makeEnv(log) {
       return this.setValue(f);
     }
     getFormula() { const v = this.getValue(); return String(v).charAt(0) === '=' ? v : ''; }
+    getFormulas() { return this.getValues().map(r => r.map(v => String(v).charAt(0) === '=' ? v : '')); }
     clearContent() { return this.setValue(''); }
     setRichTextValue(v) {
       this.sh.links[this.r + ':' + this.c] = (v && v.url) || '';
@@ -129,7 +130,7 @@ function makeEnv(log) {
       flush: () => {},
       getUi: () => { throw new Error('no ui'); },
     },
-    LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
+    LockService: { getScriptLock: () => ({ waitLock: () => {}, tryLock: () => !env.lockBusy, releaseLock: () => {} }) },
     ContentService: {
       MimeType: { JSON: 'json' },
       createTextOutput: (t) => ({ setMimeType: () => ({ _text: t, getContent: () => t }) }),

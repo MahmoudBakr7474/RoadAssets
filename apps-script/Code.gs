@@ -182,11 +182,20 @@ function book() {
 
 // ---------------- نقاط الدخول ----------------
 
-/** للتأكد من أن النشر يعمل: افتح رابط /exec في المتصفح */
-function doGet() {
+/**
+ * للتأكد من أن النشر يعمل: افتح رابط /exec في المتصفح.
+ * ‎?diag=1‎ يضيف جرداً لعمود الصورة — منه تعرف أداة النشر أن التحويل اكتمل.
+ */
+function doGet(e) {
   // الجدول مرّة واحدة: هذه الدالة تُستدعى مع كل دخول للتطبيق
   var sh = getSheet();
-  return json({
+
+  // الجدول أقدم من الكود: يُصلَح هنا أيضاً لا مع أول سجل وحده. أداة النشر
+  // تفتح هذا الرابط بعد كل نشر، فيتحوّل الجدول فوراً — بلا انتظار مهندس يسجّل
+  // ولا مالك يضغط القائمة. وقبلها نزّل المالك Excel فوجد الصيغة القديمة كما هي.
+  if (getLayoutMark(sh, 'photoLayout') !== String(LAYOUT_VERSION)) upgradeLayoutNow(sh);
+
+  var out = {
     ok: true,
     service: 'حصر أصول الطرق',
     version: SERVER_VERSION,
@@ -198,7 +207,50 @@ function doGet() {
     photoMode: getLayoutMark(sh, 'photoMode'),
     photoError: getLayoutMark(sh, 'photoError'),
     layout: getLayoutMark(sh, 'photoLayout') + '/' + LAYOUT_VERSION
-  });
+  };
+  if (e && e.parameter && e.parameter.diag) out.photos = photoCensus(sh);
+  return json(out);
+}
+
+/** أقصى وقت يصرفه doGet على تحويل الجدول — الطلب التالي يُكمل من حيث وقف */
+var DOGET_REBUILD_BUDGET_MS = 20 * 1000;
+
+/**
+ * تحويل الجدول من doGet. القفل نفسه الذي يأخذه السجل، فلا يتسابقان على
+ * الصفوف؛ وإن كان سجل يُكتب الآن فهو يُصلح الجدول بنفسه، فلا ننتظره.
+ */
+function upgradeLayoutNow(sheet) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    if (getLayoutMark(sheet, 'photoLayout') === String(LAYOUT_VERSION)) return;
+    upgradeLayout(sheet, DOGET_REBUILD_BUDGET_MS);
+  } catch (err) {
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** ما في عمود الصورة: صور فعلية، وصيغ، ونص احتياطي، وخانات فارغة */
+function photoCensus(sheet) {
+  var c = { images: 0, formulas: 0, text: 0, empty: 0 };
+  var last = sheet.getLastRow();
+  if (last < 2) return c;
+  var withImage = {};
+  var imgs = sheet.getImages();
+  for (var i = 0; i < imgs.length; i++) {
+    var a = imgs[i].getAnchorCell();
+    if (a.getColumn() === COL_PHOTO) withImage[a.getRow()] = true;
+  }
+  var cells = sheet.getRange(2, COL_PHOTO, last - 1, 1);
+  var formulas = cells.getFormulas(), values = cells.getValues();
+  for (var r = 0; r < formulas.length; r++) {
+    if (withImage[r + 2]) c.images++;
+    else if (formulas[r][0]) c.formulas++;
+    else if (String(values[r][0])) c.text++;
+    else c.empty++;
+  }
+  return c;
 }
 
 function doPost(e) {
@@ -697,13 +749,16 @@ function ensurePhotoLayout(sheet, row) {
     sheet.setColumnWidth(COL_PHOTO, PHOTO_COL_WIDTH);
 
     if (getLayoutMark(sheet, 'photoLayout') === String(LAYOUT_VERSION)) return;
-
-    applySheetLayout(sheet);
-    if (rebuildPhotoCells(sheet)) {
-      setLayoutMark(sheet, 'photoLayout', LAYOUT_VERSION);
-      setLayoutMark(sheet, 'photoError', '');   // خطأ نسخة قديمة لا يضلّل بعد نجاحها
-    }
+    upgradeLayout(sheet, PHOTO_REBUILD_BUDGET_MS);
   } catch (e) {}
+}
+
+function upgradeLayout(sheet, budgetMs) {
+  applySheetLayout(sheet);
+  if (rebuildPhotoCells(sheet, budgetMs)) {
+    setLayoutMark(sheet, 'photoLayout', LAYOUT_VERSION);
+    setLayoutMark(sheet, 'photoError', '');   // خطأ نسخة قديمة لا يضلّل بعد نجاحها
+  }
 }
 
 /** يستخرج معرّف ملف Drive من رابطه */
@@ -722,7 +777,8 @@ function driveIdFromUrl(url) {
  * يرجّع true إن أتمّ الجدول، وfalse إن بلغ حدّ الوقت فتوقّف ليُكمل السجلُ
  * التالي من حيث وقف (الأب سكريبت يقطع التنفيذ عند ست دقائق).
  */
-function rebuildPhotoCells(sheet) {
+function rebuildPhotoCells(sheet, budgetMs) {
+  var budget = budgetMs || PHOTO_REBUILD_BUDGET_MS;
   var last = sheet.getLastRow();
   if (last < 2) return true;
 
@@ -752,7 +808,7 @@ function rebuildPhotoCells(sheet) {
     sheet.getRange(row, COL_PHOTO).clearContent();
     setPhotoCell(sheet, row, id, 'صورة الصف ' + (row - 1));
 
-    if (Date.now() - started > PHOTO_REBUILD_BUDGET_MS) return false;
+    if (Date.now() - started > budget) return false;
   }
   return true;
 }

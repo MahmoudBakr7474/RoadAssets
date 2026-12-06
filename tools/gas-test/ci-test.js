@@ -22,10 +22,15 @@ let pass = 0, fail = 0;
 const ok = (c, l, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + l + (!c && x ? '\n      → ' + x : '')); c ? pass++ : fail++; };
 
 // ---------------- خادم /exec محلي ----------------
-let liveReply = { ok: true, version: SERVER_VERSION, layout: 'x/10', rows: 12345 };
+const DONE = { ok: true, version: SERVER_VERSION, layout: '11/11', rows: 12345,
+  photos: { images: 6, formulas: 0, text: 0, empty: 0 } };
+let liveReply = DONE;
+let liveQueue = [];           // ردود متتالية قبل الرجوع إلى liveReply
+const liveUrls = [];
 const server = http.createServer((req, res) => {
+  liveUrls.push(req.url);
   res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify(liveReply));
+  res.end(JSON.stringify(liveQueue.length ? liveQueue.shift() : liveReply));
 });
 
 // ---------------- الحالة والتشغيل ----------------
@@ -152,14 +157,40 @@ function codeWithChanges() {
     r = await run('deploy', st, { FAKE_LIST_LAG: '2' });
     ok(r.code === 0 && /7 ← 8/.test(r.out), 'قائمة Google متأخرة مرتين → ينتظرها وينجح', r.out);
 
-    liveReply = { ok: true, version: SERVER_VERSION - 1, layout: 'x/9' };
+    liveReply = { ok: true, version: SERVER_VERSION - 1, layout: '9/9' };
     st = seed();
     r = await run('deploy', st);
     ok(r.code === 1 && /الرابط الحي لا يرد كما يجب/.test(r.out), 'الرابط الحي على نسخة قديمة → فشل', r.out);
 
-    liveReply = { ok: true, version: SERVER_VERSION, layout: 'x/10' };
+    liveReply = DONE;
     r = await run('deploy', seed(), { CLASPRC_JSON: undefined });
     ok(r.code === 1 && /غير موجود/.test(r.out), 'بلا سر → فشل قبل أي شيء', r.out);
+  }
+
+  console.log('\n=== deploy: تحويل الجدول بعد النشر ===');
+  {
+    // أول طلب يلاقي الجدول على الشكل القديم، والتاني بعد ما doGet حوّله
+    liveQueue = [{ ok: true, version: SERVER_VERSION, layout: '10/11',
+      photos: { images: 0, formulas: 6, text: 0, empty: 0 } }];
+    liveUrls.length = 0;
+    let r = await run('deploy', seed());
+    ok(r.code === 0 && !/لم يكتمل/.test(r.out), 'ينتظر لحد ما الجدول يتحوّل', r.out);
+    ok(/6 صورة فعلية، 0 صيغة IMAGE/.test(r.out), 'ويعلن الجرد: صفر صيغ', r.out);
+    ok(liveUrls.length === 2 && liveUrls.every((u) => /[?&]diag=1/.test(u)),
+      'بيطلب الجرد في كل مرة', liveUrls.join(' '));
+
+    liveReply = { ok: true, version: SERVER_VERSION, layout: '10/11',
+      photos: { images: 2, formulas: 4, text: 0, empty: 0 } };
+    r = await run('deploy', seed());
+    ok(r.code === 0 && /الجدول لم يكتمل تحويله/.test(r.out) && /4 صيغة IMAGE/.test(r.out),
+      'ما اكتملش: الكود منشور، والتنبيه ظاهر بالأرقام', r.out);
+
+    liveReply = Object.assign({}, DONE,
+      { photoError: 'float → Exception: bad URL https://lh3.googleusercontent.com/d/1lYDuG-OzOOsHDxAiu88M_aiZMlxjT9u=s800' });
+    r = await run('deploy', seed());
+    ok(/خطأ في بناء صورة/.test(r.out) && !/1lYDuG-OzOOsHDxAiu88M/.test(r.out),
+      'خطأ الصورة بيظهر من غير معرّف الملف — السجل عام', r.out);
+    liveReply = DONE;
   }
 
   server.close();
