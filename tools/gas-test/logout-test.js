@@ -13,7 +13,7 @@ const PHOTO = __dirname + '/test-bridge.jpg';
 const CFG = `window.CONFIG={ENDPOINT:'https://script.google.com/macros/s/FAKE/exec',
  DIRECTIONS:[{value:'رئيسي',en:'Main'},{value:'عكسي',en:'Opposite'}],
  ASSET_TYPES:[{value:'جسر',en:'Bridge'},{value:'تجمع رمال',en:'Sand'}],
- CONDITIONS:[{value:'سليم',en:'Sound',tone:'good'},{value:'عيب رئيسي',en:'Major',tone:'bad'}],
+ CONDITIONS:[{value:'سليم',en:'Clear',tone:'good'},{value:'عيب رئيسي',en:'Major',tone:'bad'}],
  GPS_TARGET_ACCURACY_M:8, GPS_MAX_WAIT_S:6, GPS_WARN_ACCURACY_M:30,
  PHOTO_STAMP:true, PHOTO_MAX_EDGE_PX:0, RETRY_EVERY_MIN:2};`;
 

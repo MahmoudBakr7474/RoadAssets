@@ -40,7 +40,7 @@ var SERVER_VERSION = 8;
  * تُخزَّن داخل الورقة نفسها، فأول سجل بعد النشر يرى أن الجدول أقدم فيصلحه.
  * بذلك لا يحتاج المالك أن يفتح المحرّر ويشغّل setup بعد كل نشر.
  */
-var LAYOUT_VERSION = 11;
+var LAYOUT_VERSION = 12;
 
 /**
  * مقاس خانة الصورة — ثابت لكل الصفوف.
@@ -137,6 +137,7 @@ var HEADERS = [
   'نوع الأصل (Asset Type)',
   'من كم (KM From)',
   'إلى كم (KM To)',
+  'المسافة (Distance)',
   'الحالة (Condition)',
   'ملاحظات (Notes)',
   'خط العرض (Latitude)',
@@ -147,14 +148,28 @@ var HEADERS = [
   'معرّف السجل (Record ID)'
 ];
 
-var COL_COND = 9;
-var COL_MAP = 13;
-var COL_PHOTO = 14;     // الصورة نفسها، كبيرة وواضحة
-var COL_LINK = 15;      // يفتح الأصل بدقته الكاملة في Drive
-var COL_RECID = 16;
+// أرقام الأعمدة كلها هنا — لا أرقام ثابتة في باقي الملف، فعمود جديد سطر واحد
+var COL_KM_FROM = 7;
+var COL_KM_TO = 8;
+var COL_DIST = 9;       // |إلى − من|: صيغة، فتتصحّح وحدها إن صُحّح الكيلومتر في الجدول
+var COL_COND = 10;
+var COL_NOTES = 11;
+var COL_LAT = 12;
+var COL_LNG = 13;
+var COL_MAP = 14;
+var COL_PHOTO = 15;     // الصورة نفسها، كبيرة وواضحة
+var COL_LINK = 16;      // يفتح الأصل بدقته الكاملة في Drive
+var COL_RECID = 17;     // مخفي: يقرؤه الخادم ليمنع تكرار السجل، ولا يحتاجه أحد بعينه
 
-var COL_WIDTHS = [45, 145, 120, 95, 85, 110, 85, 85, 95, 200, 105, 105, 95, PHOTO_COL_WIDTH, 140, 90];
-var TEXT_COLS = [3, 4, 5, 6, 9, 10, 16];
+var COL_WIDTHS = [45, 145, 120, 95, 85, 110, 85, 85, 85, 95, 200, 105, 105, 95, PHOTO_COL_WIDTH, 140, 90];
+var TEXT_COLS = [3, 4, 5, 6, COL_COND, COL_NOTES, COL_RECID];
+
+/**
+ * المسافة بلا سالب: الطريق قد يُقاس من الكيلومتر الأكبر إلى الأصغر.
+ * R1C1 نسبية لعمودي «من» و«إلى» في الصف نفسه، وبلا فواصل بين وسائط —
+ * فلا تتأثر بلغة الجدول كما تأثرت HYPERLINK. وABS تنزل في Excel كما هي.
+ */
+var DIST_FORMULA = '=ABS(R[0]C[-1]-R[0]C[-2])';
 
 var USER_HEADERS = [
   'الاسم (Name)',
@@ -324,6 +339,9 @@ function doPost(e) {
     if (!rec.recordId) return json({ ok: false, error: 'السجل بلا معرّف' });
 
     var sheet = getSheet();
+    // قبل أي قراءة أو كتابة: سجل بالترتيب الجديد في جدول بالقديم يقع في أعمدة
+    // خاطئة، والبحث عن التكرار يقرأ عموداً غير عمود المعرّف
+    ensureColumns(sheet);
 
     // إذا وصل السجل نفسه مرتين (إعادة محاولة مثلاً) لا نكرّره
     var existing = findRecordRow(sheet, rec.recordId);
@@ -645,6 +663,13 @@ function applySheetLayout(sheet) {
     sheet.getRange(2, TEXT_COLS[c], sheet.getMaxRows() - 1, 1).setNumberFormat('@');
   }
 
+  // المسافة رقم من أول صف إلى آخر الورقة: لو ورث العمود المُدرَج تنسيق «نص»
+  // من جاره لبقيت الصيغة نصاً مكتوباً لا تُحسب
+  sheet.getRange(2, COL_DIST, sheet.getMaxRows() - 1, 1).setNumberFormat('0.000');
+
+  // المعرّف مخفي لا محذوف: منه يعرف الخادم أن السجل وصل قبلاً فلا يكرّره
+  sheet.hideColumns(COL_RECID);
+
   var condRange = sheet.getRange(2, COL_COND, sheet.getMaxRows() - 1, 1);
   sheet.setConditionalFormatRules([
     SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('سليم')
@@ -654,6 +679,28 @@ function applySheetLayout(sheet) {
     SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('عيب رئيسي')
       .setBackground('#fee2e2').setFontColor('#991b1b').setRanges([condRange]).build()
   ]);
+}
+
+/**
+ * الجدول القائم بترتيب أعمدة أقدم: يُدرَج العمود الناقص فعلاً، فتنزاح البيانات
+ * معه وتبقى كل قيمة تحت عنوانها. كتابة العناوين الجديدة وحدها فوق صفوف قديمة
+ * تضع كل حقل تحت العنوان الذي قبله بصمت — وهذا حدث قبلاً.
+ * وجوجل يعدّل وحده المراجع المباشرة إلى هذا التبويب في التبويبات الأخرى.
+ *
+ * تُستدعى تحت القفل دائماً، فلا يُدرَج العمود مرتين.
+ */
+function ensureColumns(sheet) {
+  if (sheet.getLastRow() === 0) return;                      // فارغ: العناوين تُكتب كاملة
+  var h = String(sheet.getRange(1, COL_DIST).getValue() || '');
+  if (h === HEADERS[COL_DIST - 1]) return;                    // على الترتيب الحالي
+  // قبل «المسافة» كان العمود 9 «الحالة». شكل غير هذا لا نعرفه، فلا نلمسه
+  if (h.indexOf('الحالة') !== 0) return;
+  sheet.insertColumnAfter(COL_DIST - 1);
+  sheet.getRange(1, COL_DIST).setValue(HEADERS[COL_DIST - 1]);
+  var last = sheet.getLastRow();
+  if (last >= 2) {
+    sheet.getRange(2, COL_DIST, last - 1, 1).setNumberFormat('0.000').setFormulaR1C1(DIST_FORMULA);
+  }
 }
 
 function findRecordRow(sheet, recordId) {
@@ -685,7 +732,7 @@ function writeRecord(sheet, row, rec, photo, engineer) {
   var kmFrom = (rec.kmFrom === '' || rec.kmFrom == null) ? rec.km : rec.kmFrom;
   var kmTo = (rec.kmTo === '' || rec.kmTo == null) ? kmFrom : rec.kmTo;
 
-  sheet.getRange(row, 1, 1, 12).setValues([[
+  sheet.getRange(row, 1, 1, COL_KM_TO).setValues([[
     row - 1,
     when,
     engineer || '',
@@ -693,7 +740,10 @@ function writeRecord(sheet, row, rec, photo, engineer) {
     rec.direction || '',
     rec.assetType || '',
     (kmFrom === '' || kmFrom == null) ? '' : Number(kmFrom),
-    (kmTo === '' || kmTo == null) ? '' : Number(kmTo),
+    (kmTo === '' || kmTo == null) ? '' : Number(kmTo)
+  ]]);
+  sheet.getRange(row, COL_DIST).setNumberFormat('0.000').setFormulaR1C1(DIST_FORMULA);
+  sheet.getRange(row, COL_COND, 1, COL_LNG - COL_COND + 1).setValues([[
     rec.condition || '',
     rec.notes || '',
     rec.lat === '' ? '' : Number(rec.lat),
@@ -701,9 +751,9 @@ function writeRecord(sheet, row, rec, photo, engineer) {
   ]]);
 
   sheet.getRange(row, 2).setNumberFormat('yyyy-mm-dd hh:mm');
-  sheet.getRange(row, 7, 1, 2).setNumberFormat('0.000');
-  sheet.getRange(row, 11, 1, 2).setNumberFormat('0.000000');
-  sheet.getRange(row, 10).setWrap(true);
+  sheet.getRange(row, COL_KM_FROM, 1, COL_DIST - COL_KM_FROM + 1).setNumberFormat('0.000');
+  sheet.getRange(row, COL_LAT, 1, 2).setNumberFormat('0.000000');
+  sheet.getRange(row, COL_NOTES).setWrap(true);
   sheet.getRange(row, COL_RECID).setValue(rec.recordId);
   sheet.getRange(row, 1, 1, HEADERS.length).setVerticalAlignment('middle');
 
@@ -766,6 +816,7 @@ function ensurePhotoLayout(sheet, row) {
 }
 
 function upgradeLayout(sheet, budgetMs) {
+  ensureColumns(sheet);
   applySheetLayout(sheet);
   if (rebuildPhotoCells(sheet, budgetMs)) {
     setLayoutMark(sheet, 'photoLayout', LAYOUT_VERSION);
@@ -1113,6 +1164,7 @@ function setup() {
   var users = getUsersSheet();
 
   // ترقية تبويب السجلات: تُكتب العناوين والتنسيق حتى لو كان فيه صفوف بالفعل
+  ensureColumns(sheet);
   applySheetLayout(sheet);
   var oldRows = Math.max(0, sheet.getLastRow() - 1);
   if (oldRows > 0) {

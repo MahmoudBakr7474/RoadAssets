@@ -41,6 +41,15 @@ function makeEnv(log) {
     }
     getFormula() { const v = this.getValue(); return String(v).charAt(0) === '=' ? v : ''; }
     getFormulas() { return this.getValues().map(r => r.map(v => String(v).charAt(0) === '=' ? v : '')); }
+    // R1C1: تُخزَّن كما هي، والاختبار يحلّ مراجعها النسبية ليتأكد أين تشير
+    setFormulaR1C1(f) {
+      for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) {
+        const { row, idx } = this._cell(i, j); row[idx] = f;
+      }
+      this.sh._touch(this.r + this.nr - 1);
+      return this;
+    }
+    getFormulaR1C1() { return this.getFormula(); }
     clearContent() { return this.setValue(''); }
     setRichTextValue(v) {
       this.sh.links[this.r + ':' + this.c] = (v && v.url) || '';
@@ -80,6 +89,23 @@ function makeEnv(log) {
     getRowHeight(r) { return this.rowHeights[r] || 21; }
     setRowHeights(r, n, h) { for (var i = 0; i < n; i++) this.rowHeights[r + i] = h; return this; }
     setColumnWidth(c, w) { this.colWidths[c] = w; return this; }
+    // إدراج عمود يُزيح خانات كل صف والروابط والعروض. الصور العائمة تُترك مكانها
+    // عمداً — لا نعرف هل تُزيحها Google — فيُختبر أن الكود يصلحها في الحالتين
+    insertColumnAfter(c) {
+      this.data.forEach(row => { if (row && row.length > c) row.splice(c, 0, undefined); });
+      const links = {};
+      Object.keys(this.links).forEach(k => {
+        const [r, col] = k.split(':').map(Number);
+        links[r + ':' + (col > c ? col + 1 : col)] = this.links[k];
+      });
+      this.links = links;
+      const widths = {};
+      Object.keys(this.colWidths).forEach(k => { const col = Number(k); widths[col > c ? col + 1 : col] = this.colWidths[k]; });
+      this.colWidths = widths;
+      this.inserted = (this.inserted || 0) + 1;
+      return this;
+    }
+    hideColumns(c) { (this.hiddenCols = this.hiddenCols || {})[c] = true; return this; }
     setConditionalFormatRules() { return this; } getConditionalFormatRules() { return []; }
     addDeveloperMetadata(key, value) {
       this.meta.push({ key, value: String(value), getKey() { return this.key; },

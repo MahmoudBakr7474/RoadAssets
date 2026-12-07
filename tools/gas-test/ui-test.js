@@ -15,7 +15,7 @@ const CFG = `window.CONFIG={ENDPOINT:'https://script.google.com/macros/s/FAKE/ex
  DIRECTIONS:[{value:'رئيسي',en:'Main'},{value:'عكسي',en:'Opposite'}],
  ASSET_TYPES:[{value:'جسر',en:'Bridge'},{value:'أسفلت',en:'Asphalt'},
    {value:'تجمع رمال',en:'Sand accumulation'},{value:'أخرى',en:'Other'}],
- CONDITIONS:[{value:'سليم',en:'Sound',tone:'good'},
+ CONDITIONS:[{value:'سليم',en:'Clear',tone:'good'},
    {value:'عيب ثانوي',en:'Minor defect',tone:'warn'},
    {value:'عيب رئيسي',en:'Major defect',tone:'bad'}],
  GPS_WARN_ACCURACY_M:30, PHOTO_STAMP:true, PHOTO_MAX_EDGE_PX:1600, PHOTO_SHEET_EDGE_PX:800,
@@ -40,6 +40,14 @@ const ok = (c, label, extra) => {
   console.log((c ? '  ✓ ' : '  ✗ ') + label + (extra ? '  → ' + extra : ''));
   c ? pass++ : fail++;
 };
+
+// الإعدادات الحقيقية (الاختبار نفسه يحقن إعداداته): «سليم» بالإنجليزية Clear
+{
+  const w = {};
+  new Function('window', fs.readFileSync(__dirname + '/../../web/config.js', 'utf8'))(w);
+  const sound = (w.CONFIG.CONDITIONS || []).find(c => c.value === 'سليم');
+  ok(sound && sound.en === 'Clear', 'web/config.js: «سليم» بالإنجليزية Clear', sound && sound.en);
+}
 
 (async () => {
   const browser = await chromium.launch();

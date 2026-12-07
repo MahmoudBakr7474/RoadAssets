@@ -33,7 +33,7 @@ window.CONFIG = {
 
   // (3) الحالة
   CONDITIONS: [
-    { value: 'سليم',      en: 'Sound',        tone: 'good' },
+    { value: 'سليم',      en: 'Clear',        tone: 'good' },
     { value: 'عيب ثانوي', en: 'Minor defect', tone: 'warn' },
     { value: 'عيب رئيسي', en: 'Major defect', tone: 'bad'  },
   ],

@@ -379,7 +379,8 @@ ok(recs.getRange(formulaRow, COL_PHOTO).getValue() === '', 'الصف القدي�
 ok(migrated.length === 1 && migrated[0].src === 'https://lh3.googleusercontent.com/d/FAKEDRIVEID77777=s800',
    'ومكانها صورة فعلية من رابط الأصل — من غير ما نرفع حاجة تاني',
    migrated[0] && String(migrated[0].src));
-ok(getMark(recs, 'photoLayout') === '11', 'والعلامة اتحدّثت فالتحويل مابيتكررش', getMark(recs, 'photoLayout'));
+const LV = String(vm.runInContext('LAYOUT_VERSION', ctx));
+ok(getMark(recs, 'photoLayout') === LV, 'والعلامة اتحدّثت فالتحويل مابيتكررش', getMark(recs, 'photoLayout'));
 
 // من غير ما حد يسجّل: فتح رابط /exec بعد النشر بيحوّل الجدول — ده اللي اتنسى أول مرة
 const doGet = (q) => JSON.parse(vm.runInContext('doGet', ctx)({ parameter: q || {} }).getContent());
@@ -394,11 +395,11 @@ setMark(recs, 'photoLayout', '10');
 env.lockBusy = true;                                      // سجل بيتكتب دلوقتي
 let g = doGet({ diag: '1' });
 env.lockBusy = false;
-ok(g.ok === true && g.layout === '10/11' && g.photos.formulas === 1,
+ok(g.ok === true && g.layout === '10/' + LV && g.photos.formulas === 1,
    'وسجل شغّال ماسك القفل: doGet مابيستناش ولا بيلمس الجدول', g.layout + '، صيغ ' + g.photos.formulas);
 
 g = doGet({ diag: '1' });
-ok(g.layout === '11/11', 'doGet لوحده حوّل الجدول بعد النشر', g.layout);
+ok(g.layout === LV + '/' + LV, 'doGet لوحده حوّل الجدول بعد النشر', g.layout);
 ok(recs.getRange(formulaRow2, COL_PHOTO).getValue() === '' &&
    recs.getImages().some(i => i.r === formulaRow2 && i.src === 'https://lh3.googleusercontent.com/d/FAKEDRIVEID66666=s800'),
    'والصف اللي كان صيغة بقى صورة فعلية');
@@ -411,6 +412,112 @@ const big = Buffer.alloc(420 * 1024, 7).toString('base64');
 real('real-size', { base64: big, thumbBase64: THUMB });
 g = doGet({ diag: '1' });
 ok(g.photos.lastPhotoKB === 420, 'الجرد بيقول حجم آخر صورة في Drive', g.photos.lastPhotoKB + ' ك.ب');
+
+console.log('');
+console.log('=== 6ح) عمود المسافة، ومعرّف السجل مخفي ===');
+
+// يحلّ مراجع R1C1 النسبية من مكان الخانة ويحسب الصيغة — فنعرف أين تشير فعلاً
+const evalDist = (sh, row, col) => {
+  const f = String(sh.getRange(row, col).getValue());
+  if (!/^=ABS\(/.test(f)) return { f, v: NaN };
+  const expr = f.slice(1).replace(/R\[(-?\d+)\]C\[(-?\d+)\]/g,
+    (_, a, b) => '(' + Number(sh.getRange(row + Number(a), col + Number(b)).getValue()) + ')');
+  return { f, v: Function('return ' + expr.replace('ABS', 'Math.abs'))() };
+};
+const COL_DIST = vm.runInContext('COL_DIST', ctx);
+const COL_RECID = vm.runInContext('COL_RECID', ctx);
+
+ok(HDR[COL_DIST - 2].indexOf('إلى كم') === 0 && HDR[COL_DIST - 1] === 'المسافة (Distance)' &&
+   HDR[COL_DIST].indexOf('الحالة') === 0, 'المسافة بين «إلى كم» و«الحالة»', HDR.slice(COL_DIST - 2, COL_DIST + 1).join(' | '));
+
+const rev = post({ action: 'record', code: ENG,
+  record: Object.assign({}, rec, { recordId: 'dist-rev', kmFrom: 100.5, kmTo: 58.9, condition: 'سليم' }),
+  photo: { base64: '', mimeType: 'image/jpeg' } });
+const d1 = evalDist(recs, rev.row, COL_DIST);
+ok(d1.v.toFixed(3) === '41.600', 'من 100.500 إلى 58.900: المسافة 41.600 من غير سالب', d1.f + ' = ' + d1.v);
+ok(recs.getRange(1, COL_DIST - 2).getValue().indexOf('من كم') === 0 &&
+   recs.getRange(1, COL_DIST - 1).getValue().indexOf('إلى كم') === 0,
+   'والصيغة بتشاور على «من» و«إلى» بالظبط');
+const fwd = post({ action: 'record', code: ENG,
+  record: Object.assign({}, rec, { recordId: 'dist-fwd', kmFrom: 59.5, kmTo: 100.5 }),
+  photo: { base64: '', mimeType: 'image/jpeg' } });
+ok(evalDist(recs, fwd.row, COL_DIST).v.toFixed(3) === '41.000', 'ومن الصغير للكبير: 41.000');
+ok(recs.getRange(rev.row, colOf('الحالة')).getValue() === 'سليم', 'الحالة في عمودها الجديد تحت عنوانها');
+ok(recs.getRange(rev.row, colOf('ملاحظات')).getValue() === rec.notes, 'والملاحظات كمان');
+ok(String(recs.getRange(rev.row, COL_RECID).getValue()) === 'dist-rev', 'المعرّف لسه بيتكتب');
+ok(!!(recs.hiddenCols && recs.hiddenCols[COL_RECID]), 'وعمود «معرّف السجل» مخفي');
+ok(post({ action: 'record', code: ENG, record: Object.assign({}, rec, { recordId: 'dist-rev' }),
+  photo: { base64: '', mimeType: 'image/jpeg' } }).duplicate === true, 'ومنع التكرار شغّال من العمود المخفي');
+
+// ---- جدول حقيقي بالترتيب القديم (16 عموداً) فيه صفوف: الترقية تُدرج عموداً فعلاً ----
+const CODE_GS = fs.readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', 'Code.gs'), 'utf8');
+const OLD_HDR = HDR.filter((h) => h !== 'المسافة (Distance)');
+function oldSheetWorld() {
+  const L = [];
+  const W = makeEnv(L);
+  const C = vm.createContext(Object.assign({ console }, W.env));
+  vm.runInContext(CODE_GS, C, { filename: 'Code.gs' });
+  vm.runInContext('setup', C)();
+  const admin = L.find(l => l.indexOf('رمز دخول المدير') === 0).split(':')[1].trim();
+  const sh = W.book.getSheetByName('الأصول');
+  sh.getRange(1, 1, 1, OLD_HDR.length).setValues([OLD_HDR]);
+  sh.getRange(1, OLD_HDR.length + 1).setValue('');
+  sh.hiddenCols = {};
+  const put = (row, km1, km2, cond, id) => {
+    sh.getRange(row, 1, 1, 12).setValues([[row - 1, new Date(), 'م. قديم', '75', 'رئيسي', 'سياج',
+      km1, km2, cond, 'ملاحظة ' + row, 25.3, 50.4]]);
+    sh.getRange(row, 13).setRichTextValue(W.env.SpreadsheetApp.newRichTextValue()
+      .setText('افتح الخريطة').setLinkUrl('https://www.google.com/maps?q=' + row).build());
+    sh.insertImage('https://lh3.googleusercontent.com/d/OLDPHOTO' + row + '=s800', 14, row);
+    sh.getRange(row, 15).setRichTextValue(W.env.SpreadsheetApp.newRichTextValue()
+      .setText('افتح الصورة الأصلية').setLinkUrl('https://drive.google.com/file/d/OLDPHOTO000000' + row + '/view').build());
+    sh.getRange(row, 16).setValue(id);
+  };
+  put(2, 100.5, 58.9, 'سليم', 'old-2');
+  put(3, 59.5, 100.5, 'عيب ثانوي', 'old-3');
+  vm.runInContext('setLayoutMark', C)(sh, 'photoLayout', '11');
+  return {
+    sh, admin,
+    get: (q) => JSON.parse(vm.runInContext('doGet', C)({ parameter: q || {} }).getContent()),
+    post: (o) => JSON.parse(vm.runInContext('doPost', C)({ postData: { contents: JSON.stringify(o) } }).getContent()),
+  };
+}
+
+let w = oldSheetWorld();
+g = w.get({ diag: '1' });
+ok(w.sh.inserted === 1, 'جدول قديم فيه صفوف: اتدرج عمود واحد فعلاً', (w.sh.inserted || 0) + ' عمود');
+ok(HDR.every((h, i) => w.sh.getRange(1, i + 1).getValue() === h), 'والعناوين كلها بالترتيب الجديد');
+ok(w.sh.getRange(2, colOf('الحالة')).getValue() === 'سليم' && w.sh.getRange(3, colOf('الحالة')).getValue() === 'عيب ثانوي',
+   'الحالة القديمة اتزحزحت تحت عنوانها — مش تحت «المسافة»', w.sh.getRange(2, colOf('الحالة')).getValue());
+ok(w.sh.getRange(2, colOf('ملاحظات')).getValue() === 'ملاحظة 2' && w.sh.getRange(2, colOf('خط الطول')).getValue() === 50.4,
+   'والملاحظات وخط الطول في أماكنهم');
+ok(/maps\?q=2$/.test(w.sh.links['2:' + colOf('الخريطة')] || '') &&
+   /OLDPHOTO0000002/.test(w.sh.links['2:' + colOf('رابط الصورة')] || ''),
+   'ورابطي الخريطة والصورة اتزحزحوا معاهم');
+ok(String(w.sh.getRange(2, COL_RECID).getValue()) === 'old-2' && !!w.sh.hiddenCols[COL_RECID],
+   'والمعرّف في آخر عمود ومخفي');
+ok(evalDist(w.sh, 2, COL_DIST).v.toFixed(3) === '41.600' && evalDist(w.sh, 3, COL_DIST).v.toFixed(3) === '41.000',
+   'والمسافة اتحسبت للصفوف القديمة', evalDist(w.sh, 2, COL_DIST).v + ' و' + evalDist(w.sh, 3, COL_DIST).v);
+const imgsAt = (col) => w.sh.getImages().filter(i => i.c === col).length;
+ok(imgsAt(colOf('صورة')) === 2 && w.sh.getImages().length === 2,
+   'والصور العائمة اتبنت في عمود الصورة الجديد بس', 'صورة: ' + imgsAt(colOf('صورة')) + '، الكل: ' + w.sh.getImages().length);
+ok(g.layout === LV + '/' + LV && g.photos.formulas === 0 && g.photos.images === 2, 'والجرد سليم', g.layout + ' ' + JSON.stringify(g.photos));
+w.get({ diag: '1' });
+ok(w.sh.inserted === 1, 'ومرة تانية ما بتدرجش عمود تاني', w.sh.inserted + ' عمود');
+const dupOld = w.post({ action: 'record', code: w.admin, record: Object.assign({}, rec, { recordId: 'old-2' }),
+  photo: { base64: '', mimeType: 'image/jpeg' } });
+ok(dupOld.duplicate === true && dupOld.row === 2, 'ومنع التكرار لاقى معرّف الصف القديم', JSON.stringify(dupOld));
+
+// سجل يوصل قبل أي doGet والجدول لسه قديم: يتكتب صح ومايزحزحش نفسه
+w = oldSheetWorld();
+const early = w.post({ action: 'record', code: w.admin,
+  record: Object.assign({}, rec, { recordId: 'early-1', kmFrom: 10, kmTo: 12.5, condition: 'عيب رئيسي' }),
+  photo: { base64: '', mimeType: 'image/jpeg' } });
+ok(early.ok === true && w.sh.inserted === 1, 'أول سجل بعد النشر: الجدول اتحدّث قبله', JSON.stringify(early));
+ok(w.sh.getRange(early.row, colOf('الحالة')).getValue() === 'عيب رئيسي' &&
+   evalDist(w.sh, early.row, COL_DIST).v.toFixed(3) === '2.500', 'والسجل نفسه في أعمدته الصح',
+   w.sh.getRange(early.row, colOf('الحالة')).getValue() + ' / ' + evalDist(w.sh, early.row, COL_DIST).v);
+ok(w.sh.getRange(2, colOf('الحالة')).getValue() === 'سليم', 'والصفوف القديمة سليمة');
 
 console.log('');
 console.log('=== 6و) حالات السجل ===');
